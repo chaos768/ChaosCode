@@ -25,7 +25,7 @@ import { ILogService } from '../../log/common/log.js';
 import { IProductService } from '../../product/common/productService.js';
 import { IRequestService } from '../../request/common/request.js';
 import { ITelemetryService } from '../../telemetry/common/telemetry.js';
-import { IRequestContext } from '../../../base/parts/request/common/request.js';
+import type { IRequestContext } from '../../../base/parts/request/common/request.js';
 import { IAgentHostStorageService } from './agentHostStorageService.js';
 import { AGENT_SDK_CACHE_SENTINEL, removeUnusedAgentSdkVersions } from './agentSdkCache.js';
 import { reportAgentSdkDownload } from './agentSdkDownloadTelemetry.js';
@@ -232,6 +232,7 @@ export interface IAgentSdkDownloader {
 /** How long a `loadSdkRoot` failure latches before we try again. */
 const LOAD_FAILURE_NEGATIVE_CACHE_MS = 30_000;
 const AGENT_SDK_DOWNLOAD_CONSENT_STORAGE_KEY = 'agentSdkDownloadConsent';
+const BUNDLED_SDK_PREFIX = 'bundled:';
 
 /**
  * Minimum gap between download-progress samples. A 70-95MB tarball over a fast
@@ -667,6 +668,27 @@ export class AgentSdkDownloader extends Disposable implements IAgentSdkDownloade
 		return true;
 	}
 
+	/** Only allow SDK archives below the installation root, never arbitrary file URLs. */
+	private async _openArchive(url: string, token: CancellationToken): Promise<{ stream: IRequestContext['stream']; totalBytes: number | undefined }> {
+		if (url.startsWith(BUNDLED_SDK_PREFIX)) {
+			const relativePath = url.slice(BUNDLED_SDK_PREFIX.length);
+			if (!/^agent-sdk\/[\w-]+\/\d+\.\d+\.\d+(?:-[\w.-]+)?\/[\w-]+\.tgz$/.test(relativePath)) {
+				throw new Error(`Invalid bundled SDK archive path: ${relativePath}`);
+			}
+			const resource = URI.joinPath(URI.file(this._environmentService.appRoot), relativePath);
+			const file = await this._fileService.readFileStream(resource, {}, token);
+			return { stream: file.value, totalBytes: file.size };
+		}
+
+		const context = await this._requestService.request({ url, type: 'GET', callSite: 'agentSdkDownloader' }, token);
+		const statusCode = context.res.statusCode ?? 0;
+		if (statusCode < 200 || statusCode >= 300) {
+			context.stream.destroy();
+			throw new Error(`HTTP ${statusCode} fetching ${url}`);
+		}
+		return { stream: context.stream, totalBytes: parseContentLength(context.res.headers['content-length']) };
+	}
+
 	private async _fetch(
 		url: string,
 		dest: string,
@@ -682,26 +704,13 @@ export class AgentSdkDownloader extends Disposable implements IAgentSdkDownloade
 		if (token.isCancellationRequested) {
 			throw new CancellationError();
 		}
-		const context: IRequestContext = await this._requestService.request({
-			url,
-			type: 'GET',
-			callSite: 'agentSdkDownloader',
-		}, token);
+		const context = await this._openArchive(url, token);
 		if (token.isCancellationRequested) {
 			context.stream.destroy();
 			throw new CancellationError();
 		}
 
-		const statusCode = context.res.statusCode ?? 0;
-		if (statusCode < 200 || statusCode >= 300) {
-			context.stream.destroy();
-			throw new Error(`HTTP ${statusCode} fetching ${url}`);
-		}
-
-		// The CDN sends `Content-Length` for these static tarballs, which lets
-		// us report determinate percentage progress. A missing/garbled header
-		// degrades gracefully to an indeterminate (byte-count only) report.
-		const totalBytes = parseContentLength(context.res.headers['content-length']);
+		const { totalBytes } = context;
 
 		await new Promise<void>((resolve, reject) => {
 			const out = fs.createWriteStream(dest);

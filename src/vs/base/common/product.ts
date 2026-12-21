@@ -94,6 +94,8 @@ export type ExtensionVirtualWorkspaceSupport = {
  * `{sdkTarget}` is recognised; the build emits e.g.
  * `https://main.vscode-cdn.net/agent-sdk/claude/0.3.168/{sdkTarget}.tgz`
  * and the runtime substitutes `darwin-arm64`, `linux-x64-musl`, etc.
+ * A `bundled:agent-sdk/<id>/<version>/{sdkTarget}.tgz` template reads
+ * the archive relative to the application root instead of using HTTP.
  *
  * See `src/vs/platform/agentHost/node/claude/roadmap.md` Phase 15 for
  * the rationale (macOS Universal compatibility, trust model).
@@ -101,7 +103,7 @@ export type ExtensionVirtualWorkspaceSupport = {
 export interface IAgentSdkProductConfig {
 	readonly version: string;
 	readonly urlTemplate: string;
-	/** SHA-256 of each target's CDN tarball, checked before extraction. */
+	/** SHA-256 of each target's tarball, checked before extraction. */
 	readonly integrityByTarget: Readonly<Record<string, string>>;
 }
 

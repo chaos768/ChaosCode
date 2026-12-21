@@ -1,5 +1,32 @@
 # build/agent-sdk
 
+## ChaosCode Windows 打包
+
+在仓库根目录运行 `pnpm run gulp vscode-win32-x64-min`。Windows 桌面构建默认用 [chaos.ts](./chaos.ts) 调用仓库原有的 [SDK 打包器](./package.ts)，从 npm 缓存或注册表获取 [agents](./agents) 下各自锁定的依赖，并将当前目标的压缩包放在成品的 `resources/app/agent-sdk/<sdk>/<version>/<target>.tgz`。不必修改源码根目录的 `product.json`，也不需要设置全局环境变量。源码开发模式仍使用开发依赖。
+
+打包时会把版本、`bundled:` 路径和 SHA-256 写入成品的 `product.json`。首次使用保留原有的确认和进度提示，从安装目录读取压缩包，校验后解压到用户数据目录下的 `agent-host/sdk-cache`。不要单独移动可执行文件。SDK 安装不依赖微软 CDN，账户登录和模型调用仍需对应服务。已有的 `VSCODE_AGENT_HOST_CLAUDE_SDK_ROOT`、`VSCODE_AGENT_HOST_CODEX_SDK_ROOT` 覆盖项优先于产品配置。
+
+同步上游后重新打包即可跟随锁文件升级，不追踪 npm 的 `latest`。只构建 SDK 可运行 `node build/agent-sdk/chaos.ts --platform=win32 --arch=x64`。产物在 `.build/chaos-agent-sdk/`，包含 `win32-x64-bundled.json` 和 `publish/agent-sdk/`；同版本、同平台的文件若内容不同会报错，不会覆盖已有发布包。
+
+### 可选：自建 HTTPS 按需下载
+
+若希望减小安装包，用真实的 SDK 根地址执行以下命令（示例域名需替换）：
+
+```powershell
+node build/agent-sdk/chaos.ts --platform=win32 --arch=x64 --base-url=https://downloads.example.org/agent-sdk
+```
+
+将 `.build/chaos-agent-sdk/publish/agent-sdk/` 的内容部署到该地址并确认可下载，保留旧版本。脚本不会上传文件。发布前请核对各 SDK 的再分发许可。然后在同一仓库根目录打包：
+
+```powershell
+$env:AGENT_SDK_RESULTS_FILE = (Resolve-Path .build/chaos-agent-sdk/win32-x64-https.json).Path
+try { pnpm run gulp vscode-win32-x64-min } finally { Remove-Item Env:AGENT_SDK_RESULTS_FILE }
+```
+
+指定 HTTPS 清单时，Windows 打包器会检查版本、目标平台和哈希格式，不再捆绑压缩包。客户端首次需要 SDK 时通过原有下载器获取并校验。以下章节描述上游流水线，与 ChaosCode 本地打包的默认行为不同。
+
+## Upstream pipeline
+
 Per-platform agent SDK production. Each VS Code build (`darwin-arm64`, `linux-x64`, Alpine REH, etc.) uploads its own platform's SDK tarballs to `main.vscode-cdn.net` and stamps `agentSdks` into the shipped `product.json` with a `{version, urlTemplate, integrityByTarget}` per SDK. `integrityByTarget` maps each target directly to its archive SHA-256 string. The macOS Universal merger combines the x64 and arm64 target entries in both product files before merging the app, so the runtime can select and verify the correct download on either architecture.
 
 The runtime side (`src/vs/platform/agentHost/`) verifies the archive before extracting it into a fresh directory and atomically publishing it with a versioned `.complete` receipt containing the expected archive hash. Cache hits require a receipt matching the current target pin and a `node_modules` directory; legacy or mismatched receipts trigger a fresh verified download. Cache hits do not rehash installed files, so local modifications after publication are outside the download integrity guarantee. Missing or mismatched archive integrity data fails the download; the explicit local SDK override remains available for development. See `IAgentSdkProductConfig` in `src/vs/base/common/product.ts` for the contract.
@@ -33,7 +60,7 @@ The product pipeline passes its effective `VSCODE_PUBLISH` value as a boolean te
 
 Inside `packageTask`'s `jsonEditor` callback (the same one that injects `commit` / `date` / `checksums` / `version`), `readAgentSdkResults()` loads the results file (returns `{}` when the env var is unset) and merges `agentSdks` into `product.json`. The REH gulpfile only writes `agentSdks` for `type === 'reh'`; the REH-web variant skips it because the agent host is node-only and the SDK config has no consumer in a browser-served server.
 
-Local `gulp vscode-darwin-arm64` invocations don't set `AGENT_SDK_RESULTS_FILE` and don't have `VSCODE_PUBLISH=true`, so `readAgentSdkResults()` returns `{}` and product.json ships without `agentSdks` — same UX as today's no-config build.
+Local `gulp vscode-darwin-arm64` invocations don't set `AGENT_SDK_RESULTS_FILE` and don't have `VSCODE_PUBLISH=true`, so `readAgentSdkResults()` returns `{}` and product.json ships without `agentSdks`. ChaosCode Windows desktop builds instead use the bundled path described above.
 
 ## Why two steps, not inline-in-gulp
 

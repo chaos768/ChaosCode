@@ -70,6 +70,7 @@ suite('githubEndpoints', () => {
 	test('gitHubMcpServerUrl derives the MCP endpoint from the per-user Copilot API host', () => {
 		assert.deepStrictEqual({
 			default: gitHubMcpServerUrl(undefined),
+			individual: gitHubMcpServerUrl('https://api.individual.githubcopilot.com/v1'),
 			enterprise: gitHubMcpServerUrl('https://api.enterprise.githubcopilot.com/v1?tenant=acme#fragment'),
 			ghe: gitHubMcpServerUrl('https://copilot-api.ghe.acme.com'),
 			invalid: gitHubMcpServerUrl('not a uri'),
@@ -78,6 +79,7 @@ suite('githubEndpoints', () => {
 			noAuthority: gitHubMcpServerUrl('https:/api.githubcopilot.com'),
 		}, {
 			default: 'https://api.githubcopilot.com/mcp',
+			individual: 'https://api.githubcopilot.com/mcp',
 			enterprise: 'https://api.enterprise.githubcopilot.com/mcp',
 			ghe: 'https://copilot-api.ghe.acme.com/mcp',
 			invalid: undefined,

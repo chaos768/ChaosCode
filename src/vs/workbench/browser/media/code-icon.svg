@@ -1,1 +1,11 @@
-<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><style>.st0{fill:#f6f6f6;fill-opacity:0}.st1{fill:#fff}.st2{fill:#167abf}</style><path class="st0" d="M1024 1024H0V0h1024v1024z"/><path class="st1" d="M1024 85.333v853.333H0V85.333h1024z"/><path class="st2" d="M0 85.333h298.667v853.333H0V85.333zm1024 0v853.333H384V85.333h640zm-554.667 160h341.333v-64H469.333v64zm341.334 533.334H469.333v64h341.333l.001-64zm128-149.334H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
+  <g transform="translate(0 100) scale(1 -1)">
+    <path fill="#4931bd" d="M5 65Q3 68 6 71L16 80Q18 82 21 80L71 39L63 30L69 5Q66 2 62 5Z"/>
+    <path fill="#7341ee" d="M5 65L62 5Q66 2 69 5L94 28Q97 31 94 34L84 43Q81 46 78 44L63 34Z"/>
+    <path fill="#a36aff" d="M62 5Q66 2 69 5L94 28Q97 31 94 34L84 43Q81 46 78 44L63 34Z"/>
+  </g>
+  <path fill="#2664ed" d="M5 65Q3 68 6 71L16 80Q18 82 21 80L71 39L63 30L69 5Q66 2 62 5Z"/>
+  <path fill="#18baff" d="M5 65L62 5Q66 2 69 5L94 28Q97 31 94 34L84 43Q81 46 78 44L63 34Z"/>
+  <path fill="#49e1f4" d="M62 5Q66 2 69 5L94 28Q97 31 94 34L84 43Q81 46 78 44L63 34Z"/>
+</svg>
+

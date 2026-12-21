@@ -80,9 +80,12 @@ export function deriveGitHubEndpoints(enterpriseUri: string | undefined): IGitHu
  */
 export function gitHubMcpServerUrl(copilotApiBaseUri: string | undefined): string | undefined {
 	try {
-		const uri = URI.parse(copilotApiBaseUri ?? GITHUB_DOT_COM_COPILOT_API_BASE_URI, true);
+		let uri = URI.parse(copilotApiBaseUri ?? GITHUB_DOT_COM_COPILOT_API_BASE_URI, true);
 		if (!uri.authority) {
 			return undefined;
+		}
+		if (uri.authority === 'api.individual.githubcopilot.com') {
+			uri = uri.with({ authority: 'api.githubcopilot.com' });
 		}
 		return uri.with({ path: '/mcp', query: null, fragment: null }).toString(true);
 	} catch {

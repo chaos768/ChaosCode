@@ -30,7 +30,8 @@ import { checkApiProposalNamesTask, copyCodiconsTask } from './lib/compilation.t
 import { ensureCopilotPlatformPackage, getCopilotExcludeFilter, getCopilotRuntimePrebuildFiles, getCopilotRuntimeVersion, getCopilotTgrepExcludeFilter, getRipgrepExcludeFilter, renderCopilotShimLauncher } from './lib/copilot.ts';
 import { getLockedVersion } from './lib/pnpmLock.ts';
 import { ensureOSProxyResolverPlatformPackage, getOSProxyResolverExcludeFilter, getOSProxyResolverPlatformFiles } from './lib/osProxyResolver.ts';
-import { readAgentSdkResults } from './agent-sdk/common.ts';
+import { readAgentSdkResults, type IAgentSdkResults } from './agent-sdk/common.ts';
+import { prepareAgentSdks, validatePublishedSdks, type IAgentSdkDistribution } from './agent-sdk/chaos.ts';
 import { readDictationRuntimeResults } from './dictation-runtime/common.ts';
 import { promisify } from 'util';
 import globCallback from 'glob';
@@ -133,7 +134,12 @@ function getFoundryLocalExcludeFilter(): string[] {
 	];
 }
 
-function packageTask(platform: string, arch: string, sourceFolderName: string, destinationFolderName: string, _opts?: { stats?: boolean }) {
+interface IDesktopSdks {
+	results?: IAgentSdkResults;
+	bundle?: IAgentSdkDistribution;
+}
+
+function packageTask(platform: string, arch: string, sourceFolderName: string, destinationFolderName: string, sdks: IDesktopSdks, _opts?: { stats?: boolean }) {
 	const destination = path.join(path.dirname(root), destinationFolderName);
 	platform = platform || process.platform;
 
@@ -209,10 +215,7 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
 					runtime: copilotRuntimeVersion,
 					sdk: getLockedPackageVersion('@microsoft/copilot-sdk'),
 				};
-				// Stamp agentSdks from the per-platform results file produced
-				// by `build/agent-sdk/produce.ts` (an earlier pipeline step).
-				// Local dev: file absent → empty → not stamped.
-				const agentSdks = readAgentSdkResults();
+				const agentSdks = sdks.results ?? readAgentSdkResults();
 				if (Object.keys(agentSdks).length > 0) {
 					json.agentSdks = agentSdks;
 				}
@@ -311,6 +314,10 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
 			deps
 		];
 		let all = merge(...mergeStreams);
+		if (sdks.bundle) {
+			const { files, publishDir } = sdks.bundle;
+			all = merge(all, gulp.src(files, { cwd: publishDir, base: publishDir }));
+		}
 
 		if (platform === 'win32') {
 			all = merge(all, gulp.src([
@@ -591,10 +598,18 @@ BUILD_TARGETS.forEach(buildTarget => {
 		const sourceFolderName = `out-vscode${dashed(minified)}`;
 		const destinationFolderName = `VSCode${dashed(platform)}${dashed(arch)}`;
 
+		const sdks: IDesktopSdks = {};
 		const packageTasks: task.Task[] = [
+			task.define(`prepare-agent-sdks-${platform}-${arch}`, async () => {
+				// A published manifest takes precedence. Never clean the previous build if SDK preparation fails.
+				if (platform === 'win32') {
+					sdks.bundle = process.env.AGENT_SDK_RESULTS_FILE ? undefined : await prepareAgentSdks({ platform, arch });
+					sdks.results = sdks.bundle?.results ?? validatePublishedSdks(readAgentSdkResults(), platform, arch);
+				}
+			}),
 			compileNativeExtensionsBuildTask,
 			util.rimraf(path.join(buildRoot, destinationFolderName)),
-			packageTask(platform, arch, sourceFolderName, destinationFolderName, opts),
+			packageTask(platform, arch, sourceFolderName, destinationFolderName, sdks, opts),
 		];
 
 		if (platform === 'win32') {

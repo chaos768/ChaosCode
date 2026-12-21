@@ -108,7 +108,7 @@ function makeEnvService(userDataPath: string): INativeEnvironmentService {
 	// `force-disable-user-env: true` short-circuits before spawning a shell —
 	// without it `shellEnv.ts:140` registers a cancellation listener that
 	// leaks across tests and trips ensureNoDisposablesAreLeakedInTestSuite.
-	return { userDataPath, args: { 'force-disable-user-env': true } as never } as unknown as INativeEnvironmentService;
+	return { userDataPath, appRoot: userDataPath, args: { 'force-disable-user-env': true } as never } as unknown as INativeEnvironmentService;
 }
 
 function makeProductService(config: IAgentSdkProductConfig | undefined): IProductService {
@@ -342,6 +342,30 @@ suite('AgentSdkDownloader', () => {
 		process.env[AgentHostClaudeSdkRootEnvVar] = '/local/history-reader';
 		const root = await makeDownloader(null).resolveInstalledSdkRoot(ClaudeSdkPackage);
 		assert.deepStrictEqual({ root, requests: server.requestCount }, { root: '/local/history-reader', requests: 0 });
+	});
+
+	test('bundled SDK: extracts on demand and reuses the verified cache offline', async () => {
+		const dir = path.join(userDataPath, 'agent-sdk', 'claude', '1.0.0');
+		await fsp.mkdir(dir, { recursive: true });
+		const archive = path.join(dir, `${hostSdkTarget}.tgz`);
+		await fsp.copyFile(fixture.tarballPath, archive);
+		const downloader = makeDownloader({ urlTemplate: 'bundled:agent-sdk/claude/1.0.0/{sdkTarget}.tgz' });
+		const root = await downloader.loadSdkRoot(ClaudeSdkPackage, newToken());
+		assert.strictEqual(await fsp.readFile(path.join(root, fixture.innerFile), 'utf8'), fixture.innerContents);
+		await fsp.unlink(archive);
+		assert.strictEqual(await downloader.loadSdkRoot(ClaudeSdkPackage, newToken()), root);
+		assert.strictEqual(server.requestCount, 0);
+	});
+
+	test('bundled SDK: rejects corrupt archives and paths outside the bundle', async () => {
+		const dir = path.join(userDataPath, 'agent-sdk', 'claude', '1.0.0');
+		await fsp.mkdir(dir, { recursive: true });
+		await fsp.writeFile(path.join(dir, `${hostSdkTarget}.tgz`), 'invalid');
+		const downloader = makeDownloader({ urlTemplate: 'bundled:agent-sdk/claude/1.0.0/{sdkTarget}.tgz' });
+		await assert.rejects(downloader.loadSdkRoot(ClaudeSdkPackage, newToken()), /SHA-256/);
+		assert.strictEqual(await downloader.resolveInstalledSdkRoot(ClaudeSdkPackage), undefined);
+		const invalid = makeDownloader({ urlTemplate: 'bundled:agent-sdk/../outside.tgz' });
+		await assert.rejects(invalid.loadSdkRoot(ClaudeSdkPackage, newToken()), /Invalid bundled SDK archive path/);
 	});
 
 	test('loadSdkRoot: substitutes {sdkTarget} into urlTemplate', async () => {

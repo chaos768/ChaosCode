@@ -1,5 +1,6 @@
 {
 	"nameShort": "ChaosCode",
+	"quality": "stable",
 	"nameLong": "ChaosCode",
 	"applicationName": "chaoscode",
 	"dataFolderName": ".chaoscode",
@@ -22,6 +23,14 @@
 	"win32x64UserAppId": "{{CC6B787D-37A0-49E8-AE24-8559A032BE0C}",
 	"win32arm64UserAppId": "{{3AEBF0C8-F733-4AD4-BADE-FDB816D53D7B}",
 	"win32AppUserModelId": "Microsoft.CodeOSS",
+	"win32ContextMenu": {
+		"x64": {
+			"clsid": "{0551DCEC-DDA0-435F-9048-2D63137ECB3}"
+		},
+		"arm64": {
+			"clsid": "{930C074E-5314-4087-8EB7-1A5081B37CA6}"
+		}
+	},
 	"win32ShellNameShort": "C&ode - OSS",
 	"win32TunnelServiceMutex": "vscodeoss-tunnelservice",
 	"win32TunnelMutex": "vscodeoss-tunnel",
