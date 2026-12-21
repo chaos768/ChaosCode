@@ -45,7 +45,9 @@ for %%A in (%*) do (
 )
 
 :: Launch Code
-%CODE% . %DISABLE_TEST_EXTENSION% %*
+:: 修改启动目录为绝对路径 
+::%CODE% . %DISABLE_TEST_EXTENSION% %*
+%CODE% "%CD%" %DISABLE_TEST_EXTENSION% %*
 goto end
 
 :builtin

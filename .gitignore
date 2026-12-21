@@ -59,3 +59,7 @@ dist
 .v[0-9]*/
 # Local agent validation evidence
 .agent-validation/
+
+# Local AAC build artifacts (extensions & runtime profile)
+/vscode-aac-extensions/
+/vscode-aac-profile/

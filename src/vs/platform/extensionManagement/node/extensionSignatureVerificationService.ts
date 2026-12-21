@@ -67,8 +67,37 @@ export class ExtensionSignatureVerificationService implements IExtensionSignatur
 	}
 
 	private async resolveVsceSign(): Promise<typeof vsceSign> {
-		const mod = '@vscode/vsce-sign';
-		return import(mod);
+		const mod = 'node-ovsx-sign';
+
+		const ovsx: typeof import('node-ovsx-sign') = await import(mod);
+
+		return {
+			verify: async (
+				vsixFilePath: string,
+				signatureArchiveFilePath: string,
+				verbose: boolean
+			): Promise<ExtensionSignatureVerificationResult> => {
+
+				const valid = await ovsx.verify(
+					vsixFilePath,
+					signatureArchiveFilePath,
+					verbose,
+					{
+						verifySignatureManifest: true
+					}
+				);
+
+				return {
+					code: valid === true
+						? ExtensionSignatureVerificationCode.Success
+						: ExtensionSignatureVerificationCode.SignatureIsNotValid,
+					didExecute: true,
+					output: valid === true
+						? 'Open VSX signature verification succeeded.'
+						: 'Open VSX signature verification failed.'
+				};
+			}
+		};
 	}
 
 	public async verify(extensionId: string, version: string, vsixFilePath: string, signatureArchiveFilePath: string, clientTargetPlatform?: TargetPlatform): Promise<IExtensionSignatureVerificationResult | undefined> {
