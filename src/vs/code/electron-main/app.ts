@@ -143,6 +143,7 @@ import { ElectronAgentHostStarter } from '../../platform/agentHost/electron-main
 import { AgentHostProcessManager } from '../../platform/agentHost/node/agentHostService.js';
 import { NODE_REMOTE_RESOURCE_CHANNEL_NAME, NODE_REMOTE_RESOURCE_IPC_METHOD_NAME, NodeRemoteResourceResponse, NodeRemoteResourceRouter } from '../../platform/remote/common/electronRemoteResources.js';
 import { Lazy } from '../../base/common/lazy.js';
+import { PageMenuWindows } from '../../platform/auxiliaryWindow/electron-main/pageMenuWindows.js';
 import { IAuxiliaryWindowsMainService } from '../../platform/auxiliaryWindow/electron-main/auxiliaryWindows.js';
 import { AuxiliaryWindowsMainService } from '../../platform/auxiliaryWindow/electron-main/auxiliaryWindowsMainService.js';
 import { normalizeNFC } from '../../base/common/normalization.js';
@@ -592,10 +593,11 @@ export class CodeApplication extends Disposable {
 		//
 		// !!! DO NOT CHANGE without consulting the documentation !!!
 		//
+		const pageMenus = isWindows ? new PageMenuWindows(owner => !!this.windowsMainService?.getWindowByWebContents(owner)) : undefined;
 		app.on('web-contents-created', (event, contents) => {
 
 			// Auxiliary Window: delegate to `AuxiliaryWindow` class
-			if (contents?.opener?.url.startsWith(`${Schemas.vscodeFileResource}://${VSCODE_AUTHORITY}/`)) {
+			if (!pageMenus?.isOpeningChild(contents) && contents?.opener?.url.startsWith(`${Schemas.vscodeFileResource}://${VSCODE_AUTHORITY}/`)) {
 				this.logService.trace('[aux window]  app.on("web-contents-created"): Registering auxiliary window');
 
 				this.auxiliaryWindowsMainService?.registerWindow(contents);
@@ -615,6 +617,10 @@ export class CodeApplication extends Disposable {
 			// All Windows: only allow about:blank auxiliary windows to open
 			// For all other URLs, delegate to the OS.
 			contents.setWindowOpenHandler(details => {
+				const pageMenu = pageMenus?.tryOpen(contents, details);
+				if (pageMenu) {
+					return pageMenu;
+				}
 
 				// about:blank windows can open with our default options
 				if (details.url === 'about:blank') {
@@ -730,6 +736,10 @@ export class CodeApplication extends Disposable {
 		const win32AppUserModelId = this.productService.win32AppUserModelId;
 		if (isWindows && win32AppUserModelId) {
 			app.setAppUserModelId(this.environmentMainService.isPortable ? `${win32AppUserModelId}.Portable` : win32AppUserModelId);
+			// Keep the COM activator in sync with the Start menu shortcut across restarts.
+			if (this.productService.win32ToastActivatorClsid && !this.environmentMainService.isPortable) {
+				app.setToastActivatorCLSID(this.productService.win32ToastActivatorClsid);
+			}
 		}
 
 		// Fix native tabs on macOS 10.13

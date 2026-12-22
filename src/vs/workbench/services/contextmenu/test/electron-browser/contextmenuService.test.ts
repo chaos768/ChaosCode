@@ -21,10 +21,30 @@ import { MockContextKeyService } from '../../../../../platform/keybinding/test/c
 import { FocusMode } from '../../../../../platform/native/common/native.js';
 import { workbenchInstantiationService } from '../../../../test/browser/workbenchTestServices.js';
 import { IHostService } from '../../../host/browser/host.js';
-import { NativeContextMenuService } from '../../electron-browser/contextmenuService.js';
+import { hasVisibleNativePage, NativeContextMenuService } from '../../electron-browser/contextmenuService.js';
 import { registerTestIframe } from '../../../../../base/test/browser/testWindow.js';
 
 suite('Native ContextMenuService', () => {
+	test('only a visible native browser page requires a native popup', () => {
+		const page = mainWindow.document.createElement('div');
+		page.style.cssText = 'position:fixed;inset:0';
+		mainWindow.document.body.appendChild(page);
+		try {
+			assert.strictEqual(hasVisibleNativePage(mainWindow), false);
+			page.toggleAttribute('data-native-browser-page', true);
+			assert.strictEqual(hasVisibleNativePage(mainWindow), true);
+			page.style.visibility = 'hidden';
+			assert.strictEqual(hasVisibleNativePage(mainWindow), false);
+			page.style.visibility = 'visible';
+			page.style.transform = 'translateX(110vw)';
+			assert.strictEqual(hasVisibleNativePage(mainWindow), false);
+			page.style.display = 'none';
+			assert.strictEqual(hasVisibleNativePage(mainWindow), false);
+		} finally {
+			page.remove();
+		}
+	});
+
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 	let service: NativeContextMenuService;
 	let focus: DeferredPromise<void>;

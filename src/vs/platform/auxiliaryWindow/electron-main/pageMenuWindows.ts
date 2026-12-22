@@ -1,0 +1,128 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { BrowserWindow, type HandlerDetails, type WebContents, type WindowOpenHandlerResponse } from 'electron';
+import { generateUuid } from '../../../base/common/uuid.js';
+import { validatedIpcMain } from '../../../base/parts/ipc/electron-main/ipcMain.js';
+
+const ticketChannel = 'vscode:pageMenuTicket';
+const shapeChannel = 'vscode:pageMenuShape';
+const menuPrefix = 'chaos-page-menu-';
+const maxRegions = 64;
+
+/** Only a registered workbench can request a single-use child of its own window. */
+export class PageMenuWindows {
+	private readonly tickets = new WeakMap<WebContents, string>();
+	private readonly children = new WeakMap<WebContents, BrowserWindow>();
+	private readonly opening = new Set<number>();
+
+	constructor(private readonly isWorkbench: (owner: WebContents) => boolean) {
+		validatedIpcMain.handle(ticketChannel, async event => {
+			const owner = event.sender;
+			if (event.senderFrame !== owner.mainFrame || !this.isWorkbench(owner)) {
+				return undefined;
+			}
+			const ticket = menuPrefix + generateUuid();
+			this.tickets.set(owner, ticket);
+			return ticket;
+		});
+		validatedIpcMain.on(shapeChannel, (event, regions: Electron.Rectangle[], viewportWidth?: number, viewportHeight?: number) => {
+			const owner = event.sender;
+			const child = this.children.get(owner);
+			const parent = BrowserWindow.fromWebContents(owner);
+			if (!child || child.isDestroyed() || !parent || event.senderFrame !== owner.mainFrame || !Array.isArray(regions)) {
+				return;
+			}
+			if (!regions.length || regions.length > maxRegions || !parent.isVisible() || parent.isMinimized()) {
+				child.hide();
+				return;
+			}
+			const bounds = parent.getContentBounds();
+			// Match the viewport that produced the DOM rectangles, not the opener zoom.
+			const scaleX = viewportWidth && viewportWidth > 0 && Number.isFinite(viewportWidth) ? bounds.width / viewportWidth : child.webContents.getZoomFactor();
+			const scaleY = viewportHeight && viewportHeight > 0 && Number.isFinite(viewportHeight) ? bounds.height / viewportHeight : child.webContents.getZoomFactor();
+			const shape: Electron.Rectangle[] = [];
+			for (const rect of regions) {
+				if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) {
+					return;
+				}
+				const x = Math.max(0, Math.floor(rect.x * scaleX));
+				const y = Math.max(0, Math.floor(rect.y * scaleY));
+				const width = Math.min(bounds.width, Math.ceil((rect.x + rect.width) * scaleX)) - x;
+				const height = Math.min(bounds.height, Math.ceil((rect.y + rect.height) * scaleY)) - y;
+				if (width > 0 && height > 0) {
+					shape.push({ x, y, width, height });
+				}
+			}
+			if (!shape.length || (!parent.isFocused() && !child.isFocused())) {
+				child.hide();
+				return;
+			}
+			child.setShape(shape);
+			if (!child.isVisible()) {
+				child.show();
+			}
+		});
+	}
+
+	isOpeningChild(contents: WebContents): boolean {
+		return !!contents.opener && this.opening.delete(contents.opener.frameTreeNodeId);
+	}
+
+	tryOpen(owner: WebContents, details: HandlerDetails): WindowOpenHandlerResponse | undefined {
+		if (!details.frameName.startsWith(menuPrefix)) {
+			return undefined;
+		}
+		const parent = BrowserWindow.fromWebContents(owner);
+		if (!parent || !this.isWorkbench(owner) || details.url !== 'about:blank' || this.tickets.get(owner) !== details.frameName) {
+			return { action: 'deny' };
+		}
+		this.tickets.delete(owner);
+		this.children.get(owner)?.destroy();
+		const frame = owner.mainFrame.frameTreeNodeId;
+		this.opening.add(frame);
+		const onChild = (child: BrowserWindow, created: Electron.DidCreateWindowDetails) => {
+			if (created.frameName !== details.frameName) {
+				return;
+			}
+			this.opening.delete(frame);
+			this.children.set(owner, child);
+			child.setMenu(null);
+			child.webContents.setZoomFactor(owner.getZoomFactor());
+			child.setBounds(parent.getContentBounds());
+			child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			const destroy = () => {
+				if (!child.isDestroyed()) {
+					child.destroy();
+				}
+			};
+			owner.once('did-start-loading', destroy);
+			parent.once('closed', destroy);
+			parent.on('resize', destroy);
+			parent.on('move', destroy);
+			parent.on('minimize', destroy);
+			owner.on('zoom-changed', destroy);
+			child.once('closed', () => {
+				this.children.delete(owner);
+				owner.removeListener('did-start-loading', destroy);
+				parent.removeListener('closed', destroy);
+				parent.removeListener('resize', destroy);
+				parent.removeListener('move', destroy);
+				parent.removeListener('minimize', destroy);
+				owner.removeListener('zoom-changed', destroy);
+			});
+		};
+		owner.once('did-create-window', onChild);
+		setImmediate(() => {
+			this.opening.delete(frame);
+			owner.removeListener('did-create-window', onChild);
+		});
+		return { action: 'allow', overrideBrowserWindowOptions: {
+			parent, ...parent.getContentBounds(), frame: false, show: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+			skipTaskbar: true, resizable: false, fullscreenable: false, minimizable: false, maximizable: false,
+			webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true, zoomFactor: owner.getZoomFactor() }
+		} };
+	}
+}

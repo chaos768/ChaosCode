@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { PageMenuOverlay } from './pageMenuOverlay.js';
+import { mainWindow } from '../../../../base/browser/window.js';
 import { getActionForAltMode, IAction, WorkbenchActionExecutedEvent, WorkbenchActionExecutedClassification, Separator, SubmenuAction } from '../../../../base/common/actions.js';
 import * as dom from '../../../../base/browser/dom.js';
 import { IContextMenuMenuDelegate, IContextMenuService, IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
@@ -31,15 +33,31 @@ import { FocusMode } from '../../../../platform/native/common/native.js';
 import { StandardMouseEvent } from '../../../../base/browser/mouseEvent.js';
 import { MenuContentAction } from '../../../../base/browser/ui/menu/menu.js';
 
+/** Native pages sit above workbench DOM. Use an OS popup for their window, including submenus. */
+export function hasVisibleNativePage(targetWindow: Window): boolean {
+	const selector = '[data-native-browser-page]';
+	for (const page of targetWindow.document.querySelectorAll<HTMLElement>(selector)) {
+		const bounds = page.getBoundingClientRect();
+		if (bounds.width > 0 && bounds.height > 0 && bounds.right > 0 && bounds.bottom > 0 &&
+			bounds.left < targetWindow.innerWidth && bounds.top < targetWindow.innerHeight && page.checkVisibility({ visibilityProperty: true })) {
+			return true;
+		}
+	}
+	return false;
+}
+
 export class ContextMenuService implements IContextMenuService {
 
 	declare readonly _serviceBrand: undefined;
 
 	private impl: HTMLContextMenuService | NativeContextMenuService;
 	private listener?: IDisposable;
+	private readonly overlay?: PageMenuOverlay;
+	private readonly styledMenu?: HTMLContextMenuService;
+	private readonly pageMenu?: HTMLContextMenuService | NativeContextMenuService;
 
-	get onDidShowContextMenu(): Event<void> { return this.impl.onDidShowContextMenu; }
-	get onDidHideContextMenu(): Event<void> { return this.impl.onDidHideContextMenu; }
+	get onDidShowContextMenu(): Event<void> { return this.pageMenu ? Event.any(this.impl.onDidShowContextMenu, this.pageMenu.onDidShowContextMenu, this.styledMenu!.onDidShowContextMenu) : this.impl.onDidShowContextMenu; }
+	get onDidHideContextMenu(): Event<void> { return this.pageMenu ? Event.any(this.impl.onDidHideContextMenu, this.pageMenu.onDidHideContextMenu, this.styledMenu!.onDidHideContextMenu) : this.impl.onDidHideContextMenu; }
 
 	constructor(
 		@INotificationService notificationService: INotificationService,
@@ -60,6 +78,11 @@ export class ContextMenuService implements IContextMenuService {
 		// set initial context menu service
 		let isNativeContextMenu = hasNativeContextMenu(configurationService);
 		this.impl = createContextMenuService(isNativeContextMenu);
+		if (isWindows && !isNativeContextMenu) {
+			this.pageMenu = createContextMenuService(true);
+			this.overlay = new PageMenuOverlay();
+			this.styledMenu = new HTMLContextMenuService(telemetryService, notificationService, this.overlay, keybindingService, menuService, contextKeyService);
+		}
 
 		// MacOS does not need a restart when the menu style changes
 		// It should update the context menu style on menu style configuration change
@@ -83,10 +106,23 @@ export class ContextMenuService implements IContextMenuService {
 
 	dispose(): void {
 		this.listener?.dispose();
+		this.overlay?.dispose();
+		this.styledMenu?.dispose();
+		this.pageMenu?.dispose();
 		this.impl.dispose();
 	}
 
 	showContextMenu(delegate: IContextMenuDelegate | IContextMenuMenuDelegate): void {
+		const targetWindow = dom.getActiveWindow();
+		if (this.pageMenu && hasVisibleNativePage(targetWindow)) {
+			if (this.overlay && targetWindow === mainWindow) {
+				void this.overlay.open(() => this.styledMenu!.showContextMenu(delegate), () => this.pageMenu!.showContextMenu(delegate));
+			} else {
+				this.pageMenu.showContextMenu(delegate);
+			}
+			return;
+		}
+		this.overlay?.cancel();
 		this.impl.showContextMenu(delegate);
 	}
 }

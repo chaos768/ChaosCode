@@ -9,7 +9,9 @@ import { editorHoverBorder } from '../../theme/common/colorRegistry.js';
 import { IHoverService } from './hover.js';
 import { IContextMenuService } from '../../contextview/browser/contextView.js';
 import { IInstantiationService } from '../../instantiation/common/instantiation.js';
+import { managedHoverMouseOffset } from './hoverPlacement.js';
 import { HoverWidget } from './hoverWidget.js';
+import type { IRect } from '../../../base/common/layout.js';
 import { ContextView, ContextViewDOMPosition, IDelegate } from '../../../base/browser/ui/contextview/contextview.js';
 import { Disposable, DisposableStore, IDisposable, toDisposable } from '../../../base/common/lifecycle.js';
 import { addDisposableListener, EventType, getActiveElement, isAncestorOfActiveElement, isAncestor, getWindow, isHTMLElement, isEditableElement } from '../../../base/browser/dom.js';
@@ -666,7 +668,7 @@ export class HoverService extends Disposable implements IHoverService {
 			if (hoverDelegate.placement === undefined || hoverDelegate.placement === 'mouse') {
 				// track the mouse position
 				const onMouseMove = (e: MouseEvent) => {
-					target.x = e.x + 10;
+					target.x = e.x + managedHoverMouseOffset;
 					if (!eventIsRelatedToTarget(e, targetElement)) {
 						hideHover(true, true);
 					}
@@ -840,6 +842,10 @@ class HoverContextViewDelegate implements IDelegate {
 			x: this._hover.x,
 			y: this._hover.y
 		};
+	}
+
+	adjustPosition(hover: IRect, viewport: IRect): IRect {
+		return this._hover.adjustPosition(hover, viewport);
 	}
 
 	layout() {

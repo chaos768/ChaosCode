@@ -23,6 +23,7 @@
 	"win32x64UserAppId": "{{CC6B787D-37A0-49E8-AE24-8559A032BE0C}",
 	"win32arm64UserAppId": "{{3AEBF0C8-F733-4AD4-BADE-FDB816D53D7B}",
 	"win32AppUserModelId": "Microsoft.CodeOSS",
+	"win32ToastActivatorClsid": "{52B74DFC-A981-49F6-8F44-BE3A472C59B9}",
 	"win32ContextMenu": {
 		"x64": {
 			"clsid": "{0551DCEC-DDA0-435F-9048-2D63137ECB3}"

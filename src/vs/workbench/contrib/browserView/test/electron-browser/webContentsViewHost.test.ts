@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import * as sinon from 'sinon';
-import { $ } from '../../../../../base/browser/dom.js';
+import { $, ModifierKeyEmitter } from '../../../../../base/browser/dom.js';
 import { mainWindow } from '../../../../../base/browser/window.js';
 import { DeferredPromise } from '../../../../../base/common/async.js';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
@@ -21,7 +21,7 @@ import { TestDialogService } from '../../../../../platform/dialogs/test/common/t
 import { IKeybindingService } from '../../../../../platform/keybinding/common/keybinding.js';
 import { MockKeybindingService } from '../../../../../platform/keybinding/test/common/mockKeybindingService.js';
 import { ILogService, NullLogService } from '../../../../../platform/log/common/log.js';
-import { IBrowserViewCaptureScreenshotOptions, IBrowserViewDialog, IBrowserViewDialogResponse } from '../../../../../platform/browserView/common/browserView.js';
+import { IBrowserViewCaptureScreenshotOptions, IBrowserViewDialog, IBrowserViewDialogResponse, IBrowserViewKeyDownEvent } from '../../../../../platform/browserView/common/browserView.js';
 import { IBrowserViewModel } from '../../common/browserView.js';
 import { WebContentsViewHost } from '../../electron-browser/webContentsViewHost.js';
 import { registerPassThroughDropTarget } from '../../../../browser/dnd.js';
@@ -37,6 +37,30 @@ suite('WebContentsViewHost', () => {
 		instantiationService.stub(IDialogService, dialogService);
 		return store.add(instantiationService.createInstance(WebContentsViewHost, mainWindow, () => { }));
 	}
+
+	test('native Alt updates toolbar modifiers and is released when the page detaches', () => {
+		const keys = store.add(new Emitter<IBrowserViewKeyDownEvent>());
+		const host = createHost();
+		const modifiers = ModifierKeyEmitter.getInstance();
+		const states: boolean[] = [];
+		store.add(modifiers.event(state => states.push(state.altKey)));
+		host.setModel(upcastPartial<IBrowserViewModel>({
+			onDidChangeDialog: Event.None,
+			onDidChangeVisibility: Event.None,
+			onDidKeyCommand: keys.event,
+			onDidNavigate: Event.None,
+			onDidChangeLoadingState: Event.None,
+			onWillDispose: Event.None,
+			setVisible: async () => { },
+		}));
+		const alt = (altKey: boolean) => keys.fire({ key: 'Alt', code: 'AltLeft', keyCode: 18, ctrlKey: false, altKey, shiftKey: false, metaKey: false, repeat: false });
+		alt(true);
+		alt(true);
+		alt(false);
+		alt(true);
+		host.setModel(undefined);
+		assert.deepStrictEqual(states, [true, false, true, false]);
+	});
 
 	test('shows a canvas dialog only while its host is visible and ignores cancelled UI answers', async () => {
 		const changes = store.add(new Emitter<IBrowserViewDialog | undefined>());

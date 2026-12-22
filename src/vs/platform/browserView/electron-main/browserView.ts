@@ -510,7 +510,16 @@ export class BrowserView extends Disposable {
 			this._reportedFocus.setViewFocused(true);
 		});
 
+		// The native page owns keyboard focus. Mirror Alt state without consuming the page's input.
+		let heldAlt: IBrowserViewKeyDownEvent | undefined;
+		const releaseAlt = () => {
+			if (heldAlt) {
+				this._onDidKeyCommand.fire({ ...heldAlt, altKey: false });
+				heldAlt = undefined;
+			}
+		};
 		webContents.on('blur', () => {
+			releaseAlt();
 			this._reportedFocus.setViewFocused(false);
 		});
 
@@ -528,6 +537,18 @@ export class BrowserView extends Disposable {
 
 		// If the page won't be able to handle events, forward key down events directly.
 		webContents.on('before-input-event', (event, input) => {
+			if (input.key === 'Alt') {
+				if (input.type === 'keyUp') {
+					releaseAlt();
+				} else if (input.type === 'keyDown' && !input.isAutoRepeat && webContents.isFocused()) {
+					heldAlt = {
+						key: input.key, code: input.code, keyCode: SCAN_CODE_STR_TO_EVENT_KEY_CODE[input.code] || 0,
+						altKey: true, ctrlKey: input.control, shiftKey: input.shift, metaKey: input.meta, repeat: false
+					};
+					this._onDidKeyCommand.fire(heldAlt);
+				}
+				return;
+			}
 			if (input.type !== 'keyDown') {
 				return;
 			}

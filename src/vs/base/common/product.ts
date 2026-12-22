@@ -132,6 +132,7 @@ export interface IProductConfiguration {
 	readonly nameLong: string;
 
 	readonly win32AppUserModelId?: string;
+	readonly win32ToastActivatorClsid?: string;
 	readonly win32MutexName?: string;
 	readonly win32SetupMutexName?: string;
 	readonly win32RegValueName?: string;

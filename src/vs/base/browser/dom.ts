@@ -2118,6 +2118,17 @@ export class ModifierKeyEmitter extends event.Emitter<IModifierKeyStatus> {
 		}));
 	}
 
+	/** Reflect a native child view's Alt state without dispatching a synthetic DOM shortcut. */
+	setExternalAltKey(pressed: boolean): void {
+		if (this._keyStatus.altKey === pressed) {
+			return;
+		}
+		this._keyStatus.altKey = pressed;
+		this._keyStatus.lastKeyPressed = pressed ? 'alt' : undefined;
+		this._keyStatus.lastKeyReleased = pressed ? undefined : 'alt';
+		this.fire(this._keyStatus);
+	}
+
 	get keyStatus(): IModifierKeyStatus {
 		return this._keyStatus;
 	}

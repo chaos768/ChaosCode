@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/browser.css';
-import { $, addDisposableListener, EventType, registerExternalFocusChecker } from '../../../../base/browser/dom.js';
+import { $, addDisposableListener, EventType, ModifierKeyEmitter, registerExternalFocusChecker } from '../../../../base/browser/dom.js';
 import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
 import { registerOverlayAnchor } from '../../../../base/browser/overlayLayoutElement.js';
 import type { CodeWindow } from '../../../../base/browser/window.js';
@@ -182,7 +182,20 @@ export class WebContentsViewHost extends Disposable {
 		this._dialogs.setModel(model);
 		this._setBackgroundImage(model.screenshot);
 		this._modelStore.add(model.onDidChangeVisibility(() => void this._captureScreenshot()));
-		this._modelStore.add(model.onDidKeyCommand(event => void this._handleKeyEvent(event)));
+		let nativeAltPressed = false;
+		this._modelStore.add(model.onDidKeyCommand(event => {
+			if (event.key === 'Alt') {
+				nativeAltPressed = event.altKey;
+				ModifierKeyEmitter.getInstance().setExternalAltKey(nativeAltPressed);
+			} else {
+				void this._handleKeyEvent(event);
+			}
+		}));
+		this._modelStore.add(toDisposable(() => {
+			if (nativeAltPressed) {
+				ModifierKeyEmitter.getInstance().setExternalAltKey(false);
+			}
+		}));
 		this._modelStore.add(model.onDidNavigate(() => this._refresh(true)));
 		this._modelStore.add(model.onDidChangeLoadingState(() => this._refresh(true)));
 		this._modelStore.add(model.onWillDispose(() => this._detachModel(true)));
@@ -227,6 +240,7 @@ export class WebContentsViewHost extends Disposable {
 			this._setBackgroundImage(undefined);
 		}
 		const placeholderActive = !!this._model?.url && !this._model.error;
+		this._container?.toggleAttribute('data-native-browser-page', placeholderActive && this._editorVisible && !this._hiddenAsAnchor);
 		this._placeholderScreenshot.style.display = placeholderActive ? '' : 'none';
 		const pauseActive = !!this._model?.url && this._editorVisible && this._showsPaused;
 		// Notifications always dim the page and show the banner; the setting covers other overlays.

@@ -86,6 +86,7 @@ export enum ChatConfiguration {
 	AgentEnabled = 'chat.agent.enabled',
 	HooksShowWarnings = 'chat.hooks.showWarnings',
 	ChatViewSessionsListEnabled = 'chat.viewSessions.sessionsList.enabled',
+	ShowAllWorkspaceSessions = 'chat.viewSessions.showAllWorkspaces',
 	/** Shows the workspaces filter in every grouping of the Sessions list, in the Agents window and in editor windows without folders. */
 	AgentsPickerInAttachContextMenu = 'sessions.chat.experimental.agentsPickerInAttachContextMenu',
 	/** Desktop only: lets chat attach a screenshot of the window of another app. */

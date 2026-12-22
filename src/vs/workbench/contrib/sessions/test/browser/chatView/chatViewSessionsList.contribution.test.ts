@@ -591,6 +591,16 @@ suite('ChatViewSessionsGate', () => {
 		}, { local: true, remote: false, listOff: false });
 	});
 
+	test('cross-workspace history widens the classic list without switching chat UI or agents', () => {
+		for (const remoteAuthority of [undefined, 'ssh-remote+host']) {
+			const config = new TestConfigurationService({ [ChatConfiguration.ShowAllWorkspaceSessions]: true });
+			const service = new ChatViewSessionsListService(config, upcastPartial<IWorkbenchEnvironmentService>({ isSessionsWindow: false, remoteAuthority }), new NullAgentsModeService());
+			assert.strictEqual(service.listsAllSessions.get(), true);
+			assert.strictEqual(service.enabled.get(), false);
+			assert.strictEqual(service.surfacesAllLocalAgentHostAgents.get(), false);
+		}
+	});
+
 	test('leaves the Chat view as it is in a remote window, with new local chats offered', () => {
 		const before = registered();
 		createGate(true, 'ssh-remote+host');

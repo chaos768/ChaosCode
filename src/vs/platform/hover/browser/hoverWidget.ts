@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './hover.css';
+import type { IRect } from '../../../base/common/layout.js';
+import { managedHoverMouseOffset, placeHoverAroundPages } from './hoverPlacement.js';
 import { Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../base/common/lifecycle.js';
 import { Event, Emitter } from '../../../base/common/event.js';
 import * as dom from '../../../base/browser/dom.js';
@@ -463,6 +465,20 @@ export class HoverWidget extends Widget implements IHoverWidget {
 			this.setHoverPointerPosition(targetRect);
 		}
 		this._hover.onContentsChanged();
+	}
+
+	adjustPosition(hover: IRect, viewport: IRect): IRect {
+		const browserSelector = '.browser-container-wrapper > .browser-container';
+		const target = this._target.targetElements[0];
+		const pages = Array.from(target.ownerDocument.querySelectorAll<HTMLElement>(browserSelector), page => dom.getDomNodePagePosition(page))
+			.filter(page => page.width > 0 && page.height > 0);
+		const position = pages.length
+			? placeHoverAroundPages(hover, dom.getDomNodePagePosition(target), viewport, pages, Constants.HoverWindowEdgeMargin, this._target.x === undefined ? undefined : this._target.x - managedHoverMouseOffset)
+			: hover;
+		if (this._hoverPointer) {
+			this._hoverPointer.style.visibility = position === hover ? '' : 'hidden';
+		}
+		return position;
 	}
 
 	private computeXCordinate(target: TargetRect): void {

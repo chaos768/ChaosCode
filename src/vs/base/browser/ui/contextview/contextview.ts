@@ -77,6 +77,8 @@ export interface IDelegate {
 	render(container: HTMLElement, context?: IContextViewRenderContext): IDisposable | null;
 	focus?(): void;
 	layout?(): void;
+	/** Adjust final page coordinates after measuring and aligning the rendered view. */
+	adjustPosition?(view: IRect, viewport: IRect): IRect;
 	anchorAlignment?: AnchorAlignment; // default: left
 	anchorPosition?: AnchorPosition; // default: below
 	anchorAxisAlignment?: AnchorAxisAlignment; // default: vertical
@@ -697,7 +699,13 @@ export class ContextView extends Disposable {
 		}
 
 		// Aligned from the geometry read above, so aligning forces no further layout
-		const { top, left } = alignViewToDevicePixels(adjusted, view, { width: positioningOrigin.width, height: positioningOrigin.height }, anchor, viewport, containerWindow.devicePixelRatio, titlebarAreaRect);
+		const aligned = alignViewToDevicePixels(adjusted, view, { width: positioningOrigin.width, height: positioningOrigin.height }, anchor, viewport, containerWindow.devicePixelRatio, titlebarAreaRect);
+		const reserved = titlebarAreaRect?.bottom ?? 0;
+		const { top, left } = this.delegate!.adjustPosition?.({
+			...aligned,
+			width: Math.max(view.width, positioningOrigin.width),
+			height: Math.max(view.height, positioningOrigin.height)
+		}, { ...viewport, top: viewport.top + reserved, height: viewport.height - reserved }) ?? aligned;
 		this.view.style.top = `${(top - positioningOrigin.top) / viewZoom}px`;
 		this.view.style.left = `${(left - positioningOrigin.left) / viewZoom}px`;
 		this.view.style.width = 'initial';

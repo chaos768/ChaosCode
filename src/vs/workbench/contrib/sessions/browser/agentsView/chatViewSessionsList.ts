@@ -9,9 +9,11 @@ import { IAction } from '../../../../../base/common/actions.js';
 import { IListStyles } from '../../../../../base/browser/ui/list/listWidget.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { derived, IObservable, observableFromEvent } from '../../../../../base/common/observable.js';
+import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
-import { observableContextKey } from '../../../../../platform/observable/common/platformObservableUtils.js';
+import { observableConfigValue, observableContextKey } from '../../../../../platform/observable/common/platformObservableUtils.js';
+import { ChatConfiguration } from '../../../chat/common/constants.js';
 import { ChatContextKeys } from '../../../chat/common/actions/chatContextKeys.js';
 import { SessionWorkspacesEnabledContext } from '../../common/contextkeys.js';
 import { IStyleOverride } from '../../../../../platform/theme/browser/defaultStyles.js';
@@ -103,8 +105,11 @@ export class ChatViewSessionsListProvider implements IChatViewSessionsListProvid
 	constructor(
 		@IWorkspaceContextService workspaceContextService: IWorkspaceContextService,
 		@IContextKeyService contextKeyService: IContextKeyService,
+		@IConfigurationService configurationService?: IConfigurationService,
 	) {
-		this._scoped = createEditorWindowSessionsScope(this, workspaceContextService);
+		const scoped = createEditorWindowSessionsScope(this, workspaceContextService);
+		const showAll = configurationService && observableConfigValue<boolean>(ChatConfiguration.ShowAllWorkspaceSessions, false, configurationService);
+		this._scoped = derived(this, reader => !showAll?.read(reader) && scoped.read(reader));
 		const agentsMode = observableFromEvent(this, workspaceContextService.onDidChangeWorkbenchMode, () => workspaceContextService.getWorkbenchMode() === WorkbenchMode.Agents);
 		const workspacesEnabled = observableContextKey<boolean>(SessionWorkspacesEnabledContext.key, contextKeyService);
 		const chatEnabled = observableContextKey<boolean>(ChatContextKeys.enabled.key, contextKeyService);
