@@ -70,6 +70,8 @@ export class HoverWidget extends Widget implements IHoverWidget {
 	private _addedFocusTrap: boolean = false;
 	private _maxHeightRatioRelativeToWindow: number = 0.5;
 	private _mouseTracker: CompositeMouseTracker | undefined;
+	private _overlayHosted: boolean = false;
+	private readonly _hoverWindowBlurListener = this._register(new MutableDisposable<IDisposable>());
 
 	private get _targetWindow(): Window {
 		return dom.getWindow(this._target.targetElements[0]);
@@ -81,6 +83,34 @@ export class HoverWidget extends Widget implements IHoverWidget {
 	get isDisposed(): boolean { return this._isDisposed; }
 	get isMouseIn(): boolean { return this._lockMouseTracker.isMouseIn; }
 	get domNode(): HTMLElement { return this._hover.containerDomNode; }
+
+	public setOverlayHosted(value: boolean): void {
+		this._overlayHosted = value;
+	}
+
+	private _onTargetWindowBlur(): void {
+		if (!this._overlayHosted) {
+			this.dispose();
+			return;
+		}
+		this._checkOverlayWindowFocus();
+	}
+
+	private _checkOverlayWindowFocus(): void {
+		this._targetWindow.setTimeout(() => {
+			if (this._isDisposed) {
+				return;
+			}
+			const hoverWindow = this._hoverContainer.ownerDocument.defaultView;
+			if (hoverWindow && hoverWindow !== this._targetWindow && hoverWindow.document.hasFocus()) {
+				return;
+			}
+			if (this._targetWindow.document.hasFocus()) {
+				return;
+			}
+			this.dispose();
+		}, 25);
+	}
 
 	private readonly _onDispose = this._register(new Emitter<void>());
 	get onDispose(): Event<void> { return this._onDispose.event; }
@@ -192,7 +222,7 @@ export class HoverWidget extends Widget implements IHoverWidget {
 		});
 
 		// Hide when the window loses focus
-		this._register(dom.addDisposableListener(this._targetWindow, 'blur', () => this.dispose()));
+		this._register(dom.addDisposableListener(this._targetWindow, 'blur', () => this._onTargetWindowBlur()));
 
 		const rowElement = $('div.hover-row.markdown-hover');
 		const contentsElement = $('div.hover-contents');
@@ -354,6 +384,12 @@ export class HoverWidget extends Widget implements IHoverWidget {
 		this._mouseTracker?.enableMouseOutSuppression();
 		this._lockMouseTracker.enableMouseOutSuppression();
 		container.appendChild(this._hoverContainer);
+		const hoverWindow = this._hoverContainer.ownerDocument.defaultView;
+		if (hoverWindow && hoverWindow !== this._targetWindow) {
+			this._hoverWindowBlurListener.value = dom.addDisposableListener(hoverWindow, 'blur', () => this._checkOverlayWindowFocus());
+		} else {
+			this._hoverWindowBlurListener.clear();
+		}
 		const hoverFocused = this._hoverContainer.contains(this._hoverContainer.ownerDocument.activeElement);
 		const accessibleViewHint = hoverFocused && getHoverAccessibleViewHint(this._configurationService.getValue('accessibility.verbosity.hover') === true && this._accessibilityService.isScreenReaderOptimized(), this._keybindingService.lookupKeybinding('editor.action.accessibleView')?.getAriaLabel());
 		if (accessibleViewHint) {
@@ -468,6 +504,12 @@ export class HoverWidget extends Widget implements IHoverWidget {
 	}
 
 	adjustPosition(hover: IRect, viewport: IRect): IRect {
+		if (this._overlayHosted) {
+			if (this._hoverPointer) {
+				this._hoverPointer.style.visibility = '';
+			}
+			return hover;
+		}
 		const browserSelector = '.browser-container-wrapper > .browser-container';
 		const target = this._target.targetElements[0];
 		const pages = Array.from(target.ownerDocument.querySelectorAll<HTMLElement>(browserSelector), page => dom.getDomNodePagePosition(page))

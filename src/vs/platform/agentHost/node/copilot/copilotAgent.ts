@@ -3120,7 +3120,7 @@ export class CopilotAgent extends Disposable implements IAgent {
 			description: localize('copilotAgent.description', "Copilot SDK agent running in the local agent host process"),
 			capabilities: {
 				multipleChats: { fork: true, sideChat: true },
-				multipleWorkingDirectories: { immutablePrimary: true },
+				multipleWorkingDirectories: { immutablePrimary: true, primaryReplacement: true },
 				// A client registers model routers only with a host that has them turned on.
 				modelSourceRegistration: { formats: [...COPILOT_MODEL_SOURCE_FORMATS, ...(this._isModelRouterEnabled() ? [MODEL_ROUTER_MODEL_SOURCE_FORMAT] : [])].map(format => ({ format })) },
 			},
@@ -10011,13 +10011,16 @@ export class CopilotAgent extends Disposable implements IAgent {
 		}
 		// The stored directory is deliberately read on every operation: other writers (peer pins, rolled-back moves, chat migration) can
 		// change it without any signal this entry could observe, so the read overlaps the snapshot work instead of being cached.
-		const [storedWorkingDirectory, currentSnapshot] = await Promise.all([
+		const hostWorkingDirectory = workingDirectories?.[0];
+		const [storedWorkingDirectory, currentSnapshot, hostWorkingDirectoryReplacesCurrent] = await Promise.all([
 			this._readStoredWorkingDirectory(context.resource),
 			!activeClient ? undefined
 				: useObservedState ? activeClient.currentSnapshot(context.chatKey, anchor, selectedAgentUri)
 					: raceCancellationError(activeClient.snapshot(context.chatKey, anchor, selectedAgentUri), waitToken),
+			hostWorkingDirectory && !context.workspaceless ? this._isReplacementWorkingDirectory(entry.workingDirectory, hostWorkingDirectory) : Promise.resolve(false),
 		]);
-		const primaryDirectoryChanged = !!storedWorkingDirectory && !isEqual(entry.workingDirectory, storedWorkingDirectory);
+		const primaryDirectoryChanged = (!!storedWorkingDirectory && !isEqual(entry.workingDirectory, storedWorkingDirectory))
+			|| hostWorkingDirectoryReplacesCurrent;
 		const structuralRestartReason = !entry.requiresRestartAfterWorkingDirectoryChange && !entry.requiresRestartAfterModelChange && !entry.requiresRestartAfterTelemetryRevocation && !entry.requiresRestartAfterProjectExtensionRevocation && activeClient && currentSnapshot
 			? await raceCancellationError(activeClient.getRestartReason(entry.appliedSnapshot, context.chatKey, currentSnapshot, anchor), waitToken)
 			: undefined;
@@ -12937,7 +12940,7 @@ export class CopilotAgent extends Disposable implements IAgent {
 				return undefined;
 			}),
 		]);
-		const workingDirectory = storedMetadata.workingDirectory ?? (typeof sessionMetadata?.context?.workingDirectory === 'string' ? URI.file(sessionMetadata.context.workingDirectory) : undefined);
+		let workingDirectory = storedMetadata.workingDirectory ?? (typeof sessionMetadata?.context?.workingDirectory === 'string' ? URI.file(sessionMetadata.context.workingDirectory) : undefined);
 		if (!workingDirectory) {
 			throw new Error(`workingDirectory is required to resume Copilot session '${sessionId}'`);
 		}
@@ -12946,10 +12949,28 @@ export class CopilotAgent extends Disposable implements IAgent {
 		// persisted. Recreate it (mkdir -p) so shell/git/scratch ops don't fail.
 		// The host's per-chat decision also covers a nested chat's recorded scratch folder.
 		let resolvedWorkingDirectory = workingDirectory;
+		let primaryReplaced = false;
 		if (workspaceless || storedMetadata.workspaceless) {
 			await this._ensureWorkspacelessScratchDir(workingDirectory, sessionId);
 		} else {
-			resolvedWorkingDirectory = await this._resolveOwnedWorkingDirectoryForResume(this._sessionSettings.get(owner.get()), sessionUri, sessionId, workingDirectory);
+			try {
+				resolvedWorkingDirectory = await this._resolveOwnedWorkingDirectoryForResume(this._sessionSettings.get(owner.get()), sessionUri, sessionId, workingDirectory);
+			} catch (err) {
+				// The recorded primary folder is gone (the project moved) and the host
+				// supplied the new location for this session. Only then adopt it; missing
+				// worktrees are repaired or rejected by the worktree resolver above.
+				const replacement = workingDirectories?.[0];
+				if (err instanceof SessionWorkingDirectoryMissingError
+					&& replacement
+					&& await this._isReplacementWorkingDirectory(workingDirectory, replacement)) {
+					this._logService.info(`[Copilot:${sessionId}] Resuming in replacement working directory ${replacement.toString()} (recorded ${workingDirectory.toString()} no longer exists)`);
+					workingDirectory = replacement;
+					resolvedWorkingDirectory = replacement;
+					primaryReplaced = true;
+				} else {
+					throw err;
+				}
+			}
 		}
 		// The default chat anchors to its own folders, including after a
 		// chat-only move (`copilot.sharedCustomizationDirectories` is kept only
@@ -12967,7 +12988,18 @@ export class CopilotAgent extends Disposable implements IAgent {
 		// Multi-root: re-attach the non-primary roots so discovery spans every
 		// root on resume. Empty when single-root / gated off. A send-time
 		// snapshot supersedes the persisted restoration seed.
-		const launchWorkingDirectories = this._workingDirectoriesForResume(storedMetadata, workingDirectories) ?? storedMetadata.workingDirectories;
+		// A replacement only happens when the recorded primary folder is gone and
+		// the host supplies the project's new location. Keep the recorded set
+		// untouched otherwise (worktree recovery/history resumes stay authoritative).
+		const replacementTail = primaryReplaced
+			? ((workingDirectories && workingDirectories.length > 1) ? workingDirectories : storedMetadata.workingDirectories ?? workingDirectories ?? []).slice(1)
+			: [];
+		const persistedWorkingDirectories = primaryReplaced
+			? [resolvedWorkingDirectory, ...replacementTail]
+			: undefined;
+		const launchWorkingDirectories = primaryReplaced
+			? persistedWorkingDirectories
+			: this._workingDirectoriesForResume(storedMetadata, workingDirectories) ?? storedMetadata.workingDirectories;
 		const additionalDirectories = this._additionalCustomizationDirectories(launchWorkingDirectories);
 		if (isDefaultChat) {
 			// The published view follows the default chat's own folders.
@@ -13019,7 +13051,7 @@ export class CopilotAgent extends Disposable implements IAgent {
 					this._registerInitializedSession(sessionId, agentSession, activeClient, launchPlan.client);
 				}, async () => {
 					stageRecorder?.mark('persist');
-					await this._storeSessionMetadata({ storage: sessionUri, owner: owner.get() }, undefined, undefined, launchWorkingDirectories, undefined, undefined);
+					await this._storeSessionMetadata({ storage: sessionUri, owner: owner.get() }, undefined, primaryReplaced ? workingDirectory : undefined, primaryReplaced ? persistedWorkingDirectories : launchWorkingDirectories, undefined, undefined);
 					if (resolvedAgent && storedMetadata.agent && !isEqual(URI.parse(resolvedAgent.agent.uri), URI.parse(storedMetadata.agent.uri))) {
 						await this._storeSessionAgentMetadata(sessionUri, resolvedAgent.agent);
 					}
@@ -13049,6 +13081,17 @@ export class CopilotAgent extends Disposable implements IAgent {
 			];
 		}
 		return workingDirectories;
+	}
+
+	/** Whether `current` is gone while `replacement` exists, so the project moved. */
+	private async _isReplacementWorkingDirectory(current: URI | undefined, replacement: URI): Promise<boolean> {
+		if (!current
+			|| current.scheme !== Schemas.file
+			|| replacement.scheme !== Schemas.file
+			|| isEqual(current, replacement)) {
+			return false;
+		}
+		return !await this._isExistingDirectory(current.fsPath) && await this._isExistingDirectory(replacement.fsPath);
 	}
 
 	// ---- session metadata persistence --------------------------------------

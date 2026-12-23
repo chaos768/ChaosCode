@@ -31,6 +31,7 @@ import { KeyChord, KeyCode, KeyMod } from '../../../base/common/keyCodes.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../keybinding/common/keybindingsRegistry.js';
 import { IMarkdownString } from '../../../base/common/htmlContent.js';
 import { stripIcons } from '../../../base/common/iconLabels.js';
+import { getNativeOverlayHost } from '../../contextview/browser/nativeOverlayHost.js';
 
 /**
  * Maximum nesting depth for hovers. This prevents runaway nesting.
@@ -44,6 +45,7 @@ interface IHoverStackEntry {
 	readonly hover: HoverWidget;
 	readonly options: IHoverOptions;
 	readonly contextView: ContextView;
+	readonly overlayHosted: boolean;
 	readonly lastFocusedElementBeforeOpen: HTMLElement | undefined;
 }
 
@@ -321,7 +323,7 @@ export class HoverService extends Disposable implements IHoverService {
 			if (stackIndex >= 0) {
 				const entry = this._hoverStack[stackIndex];
 				// Restore focus if this hover was focused
-				const hoverWasFocused = isAncestorOfActiveElement(hover.domNode);
+				const hoverWasFocused = isAncestorOfActiveElement(hover.domNode) || (entry.overlayHosted && hover.domNode.ownerDocument.hasFocus());
 				if (hoverWasFocused && entry.lastFocusedElementBeforeOpen) {
 					entry.lastFocusedElementBeforeOpen.focus();
 				}
@@ -335,6 +337,9 @@ export class HoverService extends Disposable implements IHoverService {
 				// Remove this hover from stack and dispose its context view
 				this._hoverStack.splice(stackIndex, 1);
 				entry.contextView.dispose();
+				if (entry.overlayHosted) {
+					getNativeOverlayHost()?.refresh();
+				}
 			}
 			hoverDisposables.dispose();
 		}, undefined, hoverDisposables);
@@ -369,9 +374,10 @@ export class HoverService extends Disposable implements IHoverService {
 			}
 		}
 
-		if ('IntersectionObserver' in mainWindow) {
-			const observer = new IntersectionObserver(e => this._intersectionChange(e, hover), { threshold: 0 });
-			const firstTargetElement = 'targetElements' in options.target ? options.target.targetElements[0] : options.target;
+		const firstTargetElement = 'targetElements' in options.target ? options.target.targetElements[0] : options.target;
+		const targetWindow = getWindow(firstTargetElement);
+		if ('IntersectionObserver' in targetWindow) {
+			const observer = new targetWindow.IntersectionObserver(e => this._intersectionChange(e, hover), { threshold: 0 });
 			observer.observe(firstTargetElement);
 			hoverDisposables.add(toDisposable(() => observer.disconnect()));
 		}
@@ -409,14 +415,26 @@ export class HoverService extends Disposable implements IHoverService {
 		}
 
 		// Create a new ContextView for this hover with higher z-index for nested hovers
-		const container = options.container ?? this._layoutService.getContainer(getWindow(isHTMLElement(options.target) ? options.target : options.target.targetElements[0]));
-		const contextView = new ContextView(container, ContextViewDOMPosition.ABSOLUTE);
+		const targetElement = isHTMLElement(options.target) ? options.target : options.target.targetElements[0];
+		const container = options.container ?? this._layoutService.getContainer(getWindow(targetElement));
+		const overlayHost = getNativeOverlayHost();
+		let contextView: ContextView | undefined;
+		let overlayHosted = false;
+		if (overlayHost?.isReady && getWindow(targetElement) === mainWindow && container === this._layoutService.getContainer(mainWindow)) {
+			contextView = overlayHost.createHoverContextView(focus ? 'focus' : 'interactive');
+			if (contextView) {
+				overlayHosted = true;
+				hover.setOverlayHosted(true);
+			}
+		}
+		contextView ??= new ContextView(container, ContextViewDOMPosition.ABSOLUTE);
 
 		// Push to stack
 		const stackEntry: IHoverStackEntry = {
 			hover,
 			options,
 			contextView,
+			overlayHosted,
 			lastFocusedElementBeforeOpen
 		};
 		this._hoverStack.push(stackEntry);
@@ -424,16 +442,33 @@ export class HoverService extends Disposable implements IHoverService {
 		// Show the hover in its context view
 		const delegate = new HoverContextViewDelegate(hover, focus, this._hoverStack.length);
 		contextView.show(delegate);
+		if (overlayHosted) {
+			overlayHost!.refresh();
+			// Keyboard events inside the helper window do not reach the main document.
+			const hoverDocument = hover.domNode.ownerDocument;
+			store.add(addDisposableListener(hoverDocument, EventType.KEY_DOWN, e => this._keyDown(e, hover, !!options.persistence?.hideOnKeyDown)));
+			store.add(addDisposableListener(hoverDocument, EventType.KEY_UP, e => this._keyUp(e, hover)));
+		}
 
 		// Set up layout handling
-		store.add(hover.onRequestLayout(() => contextView.layout()));
+		store.add(hover.onRequestLayout(() => {
+			contextView.layout();
+			if (overlayHosted) {
+				overlayHost!.refresh();
+			}
+		}));
 
 		// Re-layout when the window resizes so the hover tracks its anchor.
 		// Only for focused/sticky hovers that persist long enough for a resize
 		// to matter; transient hovers dismiss on mouse movement anyway.
 		if (focus || options.persistence?.sticky) {
 			const targetWindow = getWindow(container);
-			store.add(addDisposableListener(targetWindow, EventType.RESIZE, () => contextView.layout()));
+			store.add(addDisposableListener(targetWindow, EventType.RESIZE, () => {
+				contextView.layout();
+				if (overlayHosted) {
+					overlayHost!.refresh();
+				}
+			}));
 		}
 
 		if (options.onDidHide) {

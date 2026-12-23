@@ -56,6 +56,15 @@ export function hasImmutablePrimaryWorkingDirectory(rootState: RootState | Error
 }
 
 /**
+ * Whether `provider` allows its primary working directory (index 0) to be
+ * replaced through `session/workingDirectoryReplaced`.
+ */
+export function hasPrimaryReplacementWorkingDirectory(rootState: RootState | Error | undefined, provider: string): boolean {
+	const agent = (rootState && !(rootState instanceof Error)) ? rootState.agents.find(a => a.provider === provider) : undefined;
+	return agent?.capabilities?.multipleWorkingDirectories?.primaryReplacement === true;
+}
+
+/**
  * The change a chat widget should apply to the multi-root Folder picker for the
  * harness-owned {@link ISessionFolderPickerDecision}. `noop` means retain the
  * current state (used when a decision transiently disappears during provisional

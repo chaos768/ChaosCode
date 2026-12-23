@@ -28,6 +28,8 @@ import { AgentHostSteeringMessageHandoff } from './agentHostSteeringMessageHando
 import { MicrotaskDelay } from '../../../../../../base/common/symbols.js';
 import { Mutable } from '../../../../../../base/common/types.js';
 import { URI } from '../../../../../../base/common/uri.js';
+import { basename } from '../../../../../../base/common/path.js';
+import { IFileService } from '../../../../../../platform/files/common/files.js';
 import { generateUuid, isUUID } from '../../../../../../base/common/uuid.js';
 import { getOlderHostSubagentChatUri } from '../../../../../../platform/agentHost/browser/agentHostOlderHostCompatibility.js';
 import { AccessibilitySignal, IAccessibilitySignalService } from '../../../../../../platform/accessibilitySignal/browser/accessibilitySignalService.js';
@@ -96,7 +98,7 @@ import { IAgentSubscription, observableFromSubscription } from '../../../../../.
 import { ChatTruncatedAction } from '../../../../../../platform/agentHost/common/state/protocol/actions.js';
 import { CompletionItemKind as AhpCompletionItemKind, ContentEncoding, type CompletionItem as AhpCompletionItem } from '../../../../../../platform/agentHost/common/state/protocol/commands.js';
 import { BackgroundWorkKind, ConfirmationOptionKind, CustomizationType, JsonPrimitive, McpServerAuthRequiredState, McpServerStatus, SessionInputRequestKind, SessionLifecycle, TerminalClaimKind, ToolCallContributorKind, ToolResultContentType, type ConfirmationOption, type ProtectedResourceMetadata, type SessionActiveClient, type SessionInputRequest, type SessionToolClientExecutionRequest, type ToolDefinition } from '../../../../../../platform/agentHost/common/state/protocol/state.js';
-import { compareProtocolVersions } from '../../../../../../platform/agentHost/common/state/protocol/version/registry.js';
+import { compareProtocolVersions, ACTION_INTRODUCED_IN } from '../../../../../../platform/agentHost/common/state/protocol/version/registry.js';
 import { ActionType, ChatTurnStartedAction, isChatAction, type ChatInputCompletedAction, type ClientChatAction, type ClientSessionAction } from '../../../../../../platform/agentHost/common/state/sessionActions.js';
 import { AuthenticateTargetKind, AhpErrorCodes, AHP_AUTH_REQUIRED, AHP_NOT_FOUND, JsonRpcErrorCodes, ProtocolError } from '../../../../../../platform/agentHost/common/state/sessionProtocol.js';
 import { ChangesetStatus, ChatOriginKind, getSessionChatResource, getErrorResponsePart, getInlineToolInput, getTurnError, isChatReadOnly, MessageAttachmentKind, MessageKind, PendingMessageKind, ResponsePartKind, ChatInputAnswerState, ChatInputAnswerValueKind, ChatInputQuestionKind, ChatInputResponseKind, SessionStatus, StateComponents, ToolCallCancellationReason, ToolCallConfirmationReason, ToolCallStatus, TurnState, mergeSessionWithDefaultChat, readSessionMultiRootMetadata, readSessionScratchFolders, readSessionWorkspaceless, type ChatState, type ISessionFileDiff, type ISessionWithDefaultChat, type ICompletedToolCall, type InputRequestResponsePart, type MarkdownResponsePart, type Message, type MessageAttachment, type MessageAnnotationsAttachment, type MessageChatAttachment, type MessageResourceAttachment, type MessageEmbeddedResourceAttachment, type ModelSelection, type PendingMessage, type ReasoningResponsePart, type RootState, type ChatInputAnswer, type ChatInputQuestion, type ChatSummary, type SessionState, type StringOrMarkdown, type ToolCallPendingConfirmationState, type ToolCallResponsePart, type ToolCallRunningState, type ToolCallState, type ToolInput, type Turn, type UsageInfo } from '../../../../../../platform/agentHost/common/state/sessionState.js';
@@ -188,7 +190,7 @@ import { getMcpServerDisplayLabel, IAgentHostCustomizationService } from './agen
 import { IAgentHostSessionCreation, IAgentHostSessionWorkingDirectoryResolver, RequestedWorkingDirectory } from './agentHostSessionWorkingDirectoryResolver.js';
 import { IAgentHostSessionWorkingDirectorySynchronizer } from './agentHostSessionWorkingDirectorySynchronizer.js';
 import { IAgentHostShellInitSynchronizer } from './agentHostShellInitSynchronizer.js';
-import { IAgentHostNewSessionFolderService, computeWorkingDirectories } from './agentHostNewSessionFolderService.js';
+import { IAgentHostNewSessionFolderService, computeWorkingDirectories, hasPrimaryReplacementWorkingDirectory } from './agentHostNewSessionFolderService.js';
 import { AgentHostEditReview } from './agentHostEditReview.js';
 import { ITextFileService } from '../../../../../services/textfile/common/textfiles.js';
 import { observableConfigValue } from '../../../../../../platform/observable/common/platformObservableUtils.js';
@@ -1658,6 +1660,7 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 		@IChatEditingService private readonly _chatEditingService: IChatEditingService,
 		@ILogService private readonly _logService: ILogService,
 		@IWorkspaceContextService private readonly _workspaceContextService: IWorkspaceContextService,
+		@IFileService private readonly _fileService: IFileService,
 		@IWorkbenchEnvironmentService private readonly _environmentService: IWorkbenchEnvironmentService,
 		@IInstantiationService private readonly _instantiationService: IInstantiationService,
 		@ITerminalChatService private readonly _terminalChatService: ITerminalChatService,
@@ -4134,6 +4137,10 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 		}
 		// Synchronous, so the turn dispatched next observes the current script.
 		this._shellInitSynchronizer.reconcile(session);
+		await this._recoverMissingWorkingDirectory(session, cancellationToken);
+		if (this._isInvocationAbandoned(cancellationToken)) {
+			return;
+		}
 		if (request.acceptedConfirmationData?.some(isResumeTurnConfirmationData)) {
 			return this._handleResumedTurn(session, request, progress, cancellationToken);
 		}
@@ -8672,6 +8679,87 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 		const scratchFolders = readSessionScratchFolders(state?._meta).map(folder => this._config.connection.resourceUris.fromAgentHost(URI.parse(folder)));
 		return this._resolveSessionWorkingDirectoryRoots(sessionResource)
 			.filter(folder => !scratchFolders.some(scratch => isEqual(folder, scratch)));
+	}
+
+	/**
+	 * When the session's primary working directory no longer exists — for example
+	 * after the user moved the project to another location — replaces it with a
+	 * trusted folder of the current window's workspace, so the host can resume the
+	 * session in the moved project. The host accepts the replacement only for
+	 * providers that advertise `primaryReplacement`, when the old folder is gone
+	 * and the new one exists.
+	 */
+	private async _recoverMissingWorkingDirectory(session: URI, token: CancellationToken): Promise<void> {
+		const sessionKey = session.toString();
+		const rawState = this._getRawSessionState(sessionKey);
+		const primaryHost = rawState?.workingDirectories?.[0];
+		if (!rawState || !primaryHost) {
+			return;
+		}
+		const primaryUri = URI.parse(primaryHost);
+		if (primaryUri.scheme !== Schemas.file) {
+			return;
+		}
+		const protocolVersion = this._config.connection.initializeResult.get()?.protocolVersion;
+		if (!hasPrimaryReplacementWorkingDirectory(this._getRootState(), this._config.provider)
+			|| !protocolVersion
+			|| compareProtocolVersions(protocolVersion, ACTION_INTRODUCED_IN[ActionType.SessionWorkingDirectoryReplaced]) < 0) {
+			return;
+		}
+		const resourceUris = this._config.connection.resourceUris;
+		const primaryClient = resourceUris.fromAgentHost(primaryUri);
+		let primaryExists: boolean;
+		try {
+			primaryExists = await this._fileService.exists(primaryClient);
+		} catch (error) {
+			this._logService.warn(`[AgentHost] Failed to check working directory ${primaryClient.toString()}`, error);
+			return;
+		}
+		if (primaryExists || token.isCancellationRequested || this._isInvocationAbandoned(token)) {
+			return;
+		}
+		const existing = (rawState.workingDirectories ?? []).map(directory => URI.parse(directory));
+		// In Agents mode the workspace folders shown follow the opened session, which may still point at the old location;
+		// the window's own folders are the ones the user moved the project to.
+		const folders = this._agentsModeService.isActive
+			? this._agentsModeService.windowFolders
+			: this._workspaceContextService.getWorkspace().folders.map(folder => folder.uri);
+		const candidates: URI[] = [];
+		for (const folder of folders) {
+			const hostFolder = resourceUris.toAgentHost(folder);
+			if (hostFolder.scheme !== Schemas.file
+				|| existing.some(directory => extUriBiasedIgnorePathCase.isEqual(directory, hostFolder))
+				|| !await this._fileService.exists(folder)) {
+				continue;
+			}
+			const { trusted } = await this._workspaceTrustManagementService.getUriTrustInfo(folder);
+			if (trusted) {
+				candidates.push(hostFolder);
+			}
+		}
+		const primaryName = basename(primaryUri.path).toLowerCase();
+		const replacement = candidates.find(candidate => basename(candidate.path).toLowerCase() === primaryName) ?? candidates[0];
+		if (!replacement) {
+			this._logService.warn(`[AgentHost] Working directory ${primaryUri.toString()} of session ${sessionKey} is missing, and no trusted workspace folder is available to replace it.`);
+			return;
+		}
+		try {
+			const acknowledgement = await this._config.connection.dispatchConfirmed(sessionKey, this._ensureSessionSubscription(sessionKey), {
+				type: ActionType.SessionWorkingDirectoryReplaced,
+				directory: primaryUri.toString(),
+				replacement: replacement.toString(),
+			}, token);
+			if (acknowledgement.rejectionReason) {
+				this._logService.warn(`[AgentHost] Replacing missing working directory ${primaryUri.toString()} with ${replacement.toString()} was rejected: ${acknowledgement.rejectionReason}`);
+				return;
+			}
+			this._logService.info(`[AgentHost] Replaced missing working directory ${primaryUri.toString()} of session ${sessionKey} with ${replacement.toString()}`);
+		} catch (error) {
+			if (isCancellationError(error)) {
+				throw error;
+			}
+			this._logService.error(`[AgentHost] Failed to replace missing working directory ${primaryUri.toString()} of session ${sessionKey}`, error);
+		}
 	}
 
 	/** Drop directories the host cannot address unless the local provider can read them back from this client. */

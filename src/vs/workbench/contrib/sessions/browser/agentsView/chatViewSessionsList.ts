@@ -105,7 +105,7 @@ export class ChatViewSessionsListProvider implements IChatViewSessionsListProvid
 	constructor(
 		@IWorkspaceContextService workspaceContextService: IWorkspaceContextService,
 		@IContextKeyService contextKeyService: IContextKeyService,
-		@IConfigurationService configurationService?: IConfigurationService,
+		@IConfigurationService configurationService: IConfigurationService,
 	) {
 		const scoped = createEditorWindowSessionsScope(this, workspaceContextService);
 		const showAll = configurationService && observableConfigValue<boolean>(ChatConfiguration.ShowAllWorkspaceSessions, false, configurationService);

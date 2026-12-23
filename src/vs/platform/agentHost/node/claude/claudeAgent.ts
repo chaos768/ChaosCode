@@ -13,6 +13,7 @@ import { CancellationError } from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableMap, DisposableStore, IDisposable, IReference } from '../../../../base/common/lifecycle.js';
 import { IObservable, observableValue } from '../../../../base/common/observable.js';
+import { Schemas } from '../../../../base/common/network.js';
 import { extUriBiasedIgnorePathCase, isEqual } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
@@ -65,6 +66,7 @@ import { resolvePromptToContentBlocks } from './claudePromptResolver.js';
 import { IClaudeProxyHandle, IClaudeProxyService, type ClaudeTransport } from './claudeProxyService.js';
 import { readClaudePermissionMode } from './claudeSessionPermissionMode.js';
 import { ClaudeSessionMetadataStore, IClaudeSessionOverlay } from './claudeSessionMetadataStore.js';
+import { migrateClaudeSessionProject } from './claudeSessionProjectMigration.js';
 import { ClaudeTerminalOutputs } from './claudeTerminalOutput.js';
 import { IAgentHostSessionTitleSignal } from '../agentHostSessionTitleSignal.js';
 import { deriveLegacyDefaultChat } from '../../common/agentHostLegacyDefaultChat.js';
@@ -740,7 +742,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			description: localize('claudeAgent.description', "Claude agent backed by the Anthropic Claude Agent SDK"),
 			capabilities: {
 				multipleChats: { fork: true, sideChat: true },
-				multipleWorkingDirectories: { immutablePrimary: true },
+				multipleWorkingDirectories: { immutablePrimary: true, primaryReplacement: true },
 			},
 		};
 	}
@@ -1510,12 +1512,17 @@ export class ClaudeAgent extends Disposable implements IAgent {
 		// The requested set is the last resort — an inherited conversation runs
 		// where its transcript was recorded, not where the request pointed.
 		const sdkInfo = await this._sdkService.getSessionInfo(sdkSessionId);
-		const inheritedDirectories = liveSource?.workingDirectories ?? sourceOverlay.workingDirectories ?? options?.workingDirectories;
-		const workingDirectory = sdkInfo?.cwd ? URI.file(sdkInfo.cwd) : inheritedDirectories?.[0];
+		const inheritedDirectories = liveSource?.workingDirectories ?? sourceOverlay.workingDirectories;
+		const workingDirectories = await this._resolveWorkingDirectoriesForResume(
+			sdkInfo?.cwd,
+			options?.workingDirectories,
+			inheritedDirectories,
+			inheritedDirectories ?? options?.workingDirectories,
+		);
+		const workingDirectory = workingDirectories?.[0];
 		if (!workingDirectory) {
 			throw new Error(`Cannot create chat ${chat.toString()}: inherited conversation ${sdkSessionId} has no working directory (SDK cwd and source working directories missing)`);
 		}
-		const workingDirectories = [workingDirectory, ...(inheritedDirectories?.slice(1) ?? [])];
 
 		// Every later resolution/materialize site
 		// (`_createProvisionalChatSession`, `_persistSessionOverlay`) reads this
@@ -1724,6 +1731,11 @@ export class ClaudeAgent extends Disposable implements IAgent {
 		// Resume when the SDK already has a transcript for this chat
 		// (forked or restored); otherwise materialize a fresh one.
 		const sdkInfo = await this._sdkService.getSessionInfo(chatSession.sessionId);
+		await this._migrateClaudeSessionProjectIfNeeded(
+			chatSession.sessionId,
+			sdkInfo?.cwd,
+			workingDirectories?.[0] ?? chatSession.workingDirectory,
+		);
 		// Fail fast on a signed-out proxy before materializing, keeping the throw at
 		// this pre-`try` site so the freshly-built chat is left registered for a
 		// retry rather than disposed. The resolved transport is passed into materialize
@@ -1773,12 +1785,98 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			await this._recreateMissingScratchFolder(context, existing.workingDirectory);
 		}
 		if (existing?.isPipelineReady) {
+			if (await this._shouldReplaceLivePrimaryWorkingDirectory(existing, workingDirectories?.[0])) {
+				this._logService.info(`[Claude:${existing.sessionId}] Primary working directory moved from ${existing.workingDirectory?.toString() ?? '<none>'} to ${workingDirectories![0].toString()}; cold-resuming in the new location`);
+				await this._disposeLiveSession(existing);
+				return this._resolveOrResumeChatSessionLocked(context, workingDirectories);
+			}
 			return existing;
 		}
 		if (existing) {
 			return this._materializeProvisional(existing.sessionId, context, workingDirectories);
 		}
 		return this._resolveOrResumeChatSessionLocked(context, workingDirectories);
+	}
+
+	/**
+	 * Picks the working-directory set a resumed Claude conversation should run
+	 * in. The transcript's recorded `cwd` is authoritative while it still exists;
+	 * once that folder is gone (the project was moved) and the requested primary
+	 * exists, the requested primary replaces it so the session can continue in
+	 * the new location.
+	 */
+	private async _resolveWorkingDirectoriesForResume(
+		recordedCwd: string | undefined,
+		requested: readonly URI[] | undefined,
+		persisted: readonly URI[] | undefined,
+		tailSource: readonly URI[] | undefined = persisted,
+	): Promise<readonly URI[] | undefined> {
+		if (!recordedCwd) {
+			const requestedPrimary = requested?.[0];
+			const persistedPrimary = persisted?.[0];
+			if (requestedPrimary
+				&& persistedPrimary
+				&& !extUriBiasedIgnorePathCase.isEqual(requestedPrimary, persistedPrimary)
+				&& !await this._localPathExists(persistedPrimary)
+				&& await this._localPathExists(requestedPrimary)) {
+				const tail = (requested ?? persisted ?? []).slice(1).filter(directory =>
+					!extUriBiasedIgnorePathCase.isEqual(directory, requestedPrimary)
+					&& !extUriBiasedIgnorePathCase.isEqual(directory, persistedPrimary));
+				return [requestedPrimary, ...tail];
+			}
+			return persisted ?? requested;
+		}
+		const recorded = URI.file(recordedCwd);
+		const requestedPrimary = requested?.[0] ?? persisted?.[0];
+		if (requestedPrimary
+			&& !extUriBiasedIgnorePathCase.isEqual(recorded, requestedPrimary)
+			&& !await this._localPathExists(recorded)
+			&& await this._localPathExists(requestedPrimary)) {
+			const tail = (requested ?? persisted ?? []).slice(1).filter(directory =>
+				!extUriBiasedIgnorePathCase.isEqual(directory, requestedPrimary)
+				&& !extUriBiasedIgnorePathCase.isEqual(directory, recorded));
+			return [requestedPrimary, ...tail];
+		}
+		return [recorded, ...(tailSource?.slice(1) ?? [])];
+	}
+
+	/** Whether a live session's primary folder vanished and must be replaced by the requested one before resuming. */
+	private async _shouldReplaceLivePrimaryWorkingDirectory(existing: ClaudeAgentSession, requestedPrimary: URI | undefined): Promise<boolean> {
+		const currentPrimary = existing.workingDirectory;
+		if (!requestedPrimary || !currentPrimary || currentPrimary.scheme !== Schemas.file) {
+			return false;
+		}
+		if (extUriBiasedIgnorePathCase.isEqual(currentPrimary, requestedPrimary)) {
+			return false;
+		}
+		return !await this._localPathExists(currentPrimary) && await this._localPathExists(requestedPrimary);
+	}
+
+	private _localPathExists(resource: URI): Promise<boolean> {
+		return resource.scheme === Schemas.file ? this._fileService.exists(resource) : Promise.resolve(false);
+	}
+
+	private async _migrateClaudeSessionProjectIfNeeded(sessionId: string, recordedCwd: string | undefined, targetPrimary: URI | undefined): Promise<void> {
+		if (!recordedCwd || !targetPrimary || targetPrimary.scheme !== Schemas.file) {
+			return;
+		}
+		const recorded = URI.file(recordedCwd);
+		if (extUriBiasedIgnorePathCase.isEqual(recorded, targetPrimary)) {
+			return;
+		}
+		if (await this._localPathExists(recorded) || !await this._localPathExists(targetPrimary)) {
+			return;
+		}
+		try {
+			await migrateClaudeSessionProject({
+				sessionId,
+				fromCwd: recordedCwd,
+				toCwd: targetPrimary.fsPath,
+				logService: this._logService,
+			});
+		} catch (err) {
+			this._logService.warn(`[Claude:${sessionId}] Failed to migrate session transcript from ${recordedCwd} to ${targetPrimary.fsPath}`, err);
+		}
 	}
 
 	private _isRecordedScratchFolder(workingDirectory: URI | undefined): workingDirectory is URI {
@@ -1810,12 +1908,15 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			this._logService.warn(`[Claude] chat overlay read failed for ${chat.toString()}; continuing with defaults`, err);
 		}
 		const sdkInfo = await this._sdkService.getSessionInfo(info.sdkSessionId);
-		// `fallbackWorkingDirectories` is only supplied by remove-all, which
-		// captures the set before deleting the SDK transcript that would
-		// otherwise answer for it.
-		const workingDirectories = sdkInfo?.cwd
-			? [URI.file(sdkInfo.cwd), ...(overlay.workingDirectories?.slice(1) ?? [])]
-			: overlay.workingDirectories ?? fallbackWorkingDirectories;
+		// `fallbackWorkingDirectories` is the host's latest working-directory set
+		// (or the set remove-all captured before deleting the transcript). When
+		// the transcript's recorded `cwd` no longer exists, it takes precedence so
+		// a session can continue after its project moved.
+		const workingDirectories = await this._resolveWorkingDirectoriesForResume(
+			sdkInfo?.cwd,
+			fallbackWorkingDirectories,
+			overlay.workingDirectories,
+		);
 		const workingDirectory = workingDirectories?.[0];
 		if (!workingDirectory) {
 			throw new Error(`[Claude] cannot materialize chat ${chat.toString()}: working directory missing (no SDK transcript and no persisted overlay)`);

@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { PageMenuOverlay } from './pageMenuOverlay.js';
+import { setNativeOverlayHost } from '../../../../platform/contextview/browser/nativeOverlayHost.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { getActionForAltMode, IAction, WorkbenchActionExecutedEvent, WorkbenchActionExecutedClassification, Separator, SubmenuAction } from '../../../../base/common/actions.js';
 import * as dom from '../../../../base/browser/dom.js';
@@ -81,6 +82,8 @@ export class ContextMenuService implements IContextMenuService {
 		if (isWindows && !isNativeContextMenu) {
 			this.pageMenu = createContextMenuService(true);
 			this.overlay = new PageMenuOverlay();
+			setNativeOverlayHost(this.overlay);
+			this.overlay.prewarm();
 			this.styledMenu = new HTMLContextMenuService(telemetryService, notificationService, this.overlay, keybindingService, menuService, contextKeyService);
 		}
 
@@ -114,9 +117,9 @@ export class ContextMenuService implements IContextMenuService {
 
 	showContextMenu(delegate: IContextMenuDelegate | IContextMenuMenuDelegate): void {
 		const targetWindow = dom.getActiveWindow();
-		if (this.pageMenu && hasVisibleNativePage(targetWindow)) {
+		if (this.pageMenu) {
 			if (this.overlay && targetWindow === mainWindow) {
-				void this.overlay.open(() => this.styledMenu!.showContextMenu(delegate), () => this.pageMenu!.showContextMenu(delegate));
+				this.overlay.open(() => this.styledMenu!.showContextMenu(delegate), () => this.pageMenu!.showContextMenu(delegate));
 			} else {
 				this.pageMenu.showContextMenu(delegate);
 			}

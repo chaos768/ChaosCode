@@ -17,6 +17,7 @@ import { getHoverAccessibleViewHint, HoverWidget } from '../../../../base/browse
 import { PositionAffinity } from '../../../common/model.js';
 import { Emitter } from '../../../../base/common/event.js';
 import { RenderedContentHover } from './contentHoverRendered.js';
+import { getNativeOverlayHost, INativeOverlayAdoption } from '../../../../platform/contextview/browser/nativeOverlayHost.js';
 
 const HORIZONTAL_SCROLLING_BY = 30;
 
@@ -29,6 +30,7 @@ export class ContentHoverWidget extends ResizableContentWidget {
 	private _positionPreference: ContentWidgetPositionPreference | undefined;
 	private _minimumSize: dom.Dimension;
 	private _contentWidth: number | undefined;
+	private _overlayAdoption: INativeOverlayAdoption | undefined;
 
 	private readonly _hover: HoverWidget = this._register(new HoverWidget(true));
 	private readonly _hoverVisibleKey: IContextKey<boolean>;
@@ -96,9 +98,51 @@ export class ContentHoverWidget extends ResizableContentWidget {
 	}
 
 	public override dispose(): void {
+		this._releaseOverlay();
 		super.dispose();
 		this._renderedHover?.dispose();
 		this._editor.removeContentWidget(this);
+	}
+
+	private _adoptOverlay(mode: 'focus' | 'interactive'): void {
+		const host = getNativeOverlayHost();
+		if (!host?.isReady) {
+			this._releaseOverlay();
+			return;
+		}
+		if (this._overlayAdoption && !this._overlayAdoption.isDisposed) {
+			this._overlayAdoption.setMode(mode);
+			return;
+		}
+		this._overlayAdoption = undefined;
+		const fixed = this._editor.getOption(EditorOption.fixedOverflowWidgets);
+		const editorDomNode = this._editor.getDomNode();
+		this._overlayAdoption = host.adopt(this._resizableNode.domNode, {
+			monacoEditor: true,
+			mode,
+			offsetElement: fixed ? undefined : editorDomNode ?? undefined,
+		});
+	}
+
+	private _releaseOverlay(): void {
+		const adoption = this._overlayAdoption;
+		this._overlayAdoption = undefined;
+		adoption?.dispose();
+	}
+
+	public get isOverlayHosted(): boolean {
+		return !!this._overlayAdoption && !this._overlayAdoption.isDisposed;
+	}
+
+	public isOverlayHovered(): boolean {
+		if (!this.isOverlayHosted) {
+			return false;
+		}
+		try {
+			return this._resizableNode.domNode.matches(':hover');
+		} catch {
+			return false;
+		}
 	}
 
 	public getId(): string {
@@ -297,6 +341,7 @@ export class ContentHoverWidget extends ResizableContentWidget {
 	private _layoutContentWidget(): void {
 		this._editor.layoutContentWidget(this);
 		this._hover.onContentsChanged();
+		this._overlayAdoption?.refresh();
 	}
 
 	private _updateMaxDimensions() {
@@ -332,6 +377,7 @@ export class ContentHoverWidget extends ResizableContentWidget {
 		if (!this._editor || !this._editor.hasModel()) {
 			return;
 		}
+		this._adoptOverlay(renderedHover.shouldFocus ? 'focus' : 'interactive');
 		this._render(renderedHover);
 		const widgetHeight = dom.getTotalHeight(this._hover.containerDomNode);
 		const widgetPosition = renderedHover.showAtPosition;
@@ -343,6 +389,7 @@ export class ContentHoverWidget extends ResizableContentWidget {
 		if (renderedHover.shouldFocus) {
 			this._hover.containerDomNode.focus();
 		}
+		this._overlayAdoption?.refresh();
 		this._onDidResize.fire();
 		// The aria label overrides the label, so if we add to it, add the contents of the hover
 		const hoverFocused = this._hover.containerDomNode.ownerDocument.activeElement === this._hover.containerDomNode;
@@ -362,6 +409,7 @@ export class ContentHoverWidget extends ResizableContentWidget {
 		}
 		const hoverStoleFocus = this._renderedHover.shouldFocus || this._hoverFocusedKey.get();
 		this._setRenderedHover(undefined);
+		this._releaseOverlay();
 		this._resizableNode.maxSize = new dom.Dimension(Infinity, Infinity);
 		this._resizableNode.clearSashHoverState();
 		this._hoverFocusedKey.set(false);

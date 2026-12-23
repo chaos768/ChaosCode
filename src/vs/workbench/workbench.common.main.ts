@@ -516,6 +516,9 @@ import './contrib/editTelemetry/browser/editTelemetry.contribution.js';
 // AI Tool Usage
 import './contrib/aiToolUsage/browser/aiToolUsage.contribution.js';
 
+// Background Image
+import './contrib/backgroundImage/browser/backgroundImage.contribution.js';
+
 // Opener
 import './contrib/opener/browser/opener.contribution.js';
 

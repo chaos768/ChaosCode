@@ -4781,7 +4781,7 @@ export class CodexAgent extends Disposable implements IAgent {
 			description: localize('codexAgent.description', "Codex agent using session-selected model providers"),
 			capabilities: {
 				multipleChats: { fork: true, sideChat: true },
-				multipleWorkingDirectories: { immutablePrimary: true },
+				multipleWorkingDirectories: { immutablePrimary: true, primaryReplacement: true },
 			},
 		};
 	}
@@ -6439,14 +6439,18 @@ export class CodexAgent extends Disposable implements IAgent {
 		}
 		if (session.prewarmClaimed) {
 			if (session.threadId === undefined && !session.materializePromise) {
-				await this._abandonManagedWorkingDirectory(session);
-				session.workingDirectory = workingDirectory;
-				if (this._isMultiRootActive(session)) {
-					session.workingDirectories = distinctWorkingDirectories([
-						workingDirectory,
-						...(session.workingDirectories?.slice(1) ?? []),
-					]);
+				await this._adoptWorkingDirectory(session, workingDirectory);
+				return;
+			}
+			// A restored (or still live) session can still follow a project that
+			// moved: once its recorded primary folder is gone and the newly resolved
+			// primary exists, resume/rebind the thread on the new folder.
+			if (await this._isReplacementWorkingDirectory(session.workingDirectory, workingDirectory)) {
+				await this._adoptWorkingDirectory(session, workingDirectory);
+				if (session.threadId !== undefined && !session.needsResume) {
+					this._markSessionForReload(session);
 				}
+				this._logService.info(`[Codex] Adopted replacement primary working directory for session=${session.sessionUri.toString()}: ${workingDirectory.fsPath}`);
 			}
 			return;
 		}
@@ -6477,6 +6481,31 @@ export class CodexAgent extends Disposable implements IAgent {
 		}
 		await this._abandonManagedWorkingDirectory(session);
 		session.workingDirectory = workingDirectory;
+	}
+
+	private async _adoptWorkingDirectory(session: ICodexSession, workingDirectory: URI): Promise<void> {
+		await this._abandonManagedWorkingDirectory(session);
+		session.workingDirectory = workingDirectory;
+		if (this._isMultiRootActive(session)) {
+			session.workingDirectories = distinctWorkingDirectories([
+				workingDirectory,
+				...(session.workingDirectories?.slice(1) ?? []),
+			]);
+		}
+	}
+
+	/**
+	 * Whether `current` no longer exists while `replacement` does, meaning the
+	 * project moved and the session should follow it to the new location.
+	 */
+	private async _isReplacementWorkingDirectory(current: URI | undefined, replacement: URI): Promise<boolean> {
+		if (!current
+			|| current.scheme !== Schemas.file
+			|| replacement.scheme !== Schemas.file
+			|| extUriBiasedIgnorePathCase.isEqual(current, replacement)) {
+			return false;
+		}
+		return !await this._isExistingDirectory(current) && await this._isExistingDirectory(replacement);
 	}
 
 	private _startTurnStopWatch(session: ICodexSession): StopWatch {

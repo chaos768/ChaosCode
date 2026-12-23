@@ -2002,7 +2002,7 @@ suite('Sessions - View Menu', () => {
 		});
 		const setMode = (value: WorkbenchMode) => { mode = value; onDidChangeWorkbenchMode.fire(value); };
 		// Without workspaces enabled, a window about all sessions groups as before
-		const groupings = new ChatViewSessionsListProvider(window, new MockContextKeyService()).groupings;
+		const groupings = new ChatViewSessionsListProvider(window, new MockContextKeyService(), new TestConfigurationService()).groupings;
 		const createOffersWorktreeFilter = Reflect.get(SessionsView.prototype, 'createOffersWorktreeFilter') as (this: { readonly workspaceContextService: IWorkspaceContextService }) => IObservable<boolean>;
 		const menu = createMenu(sessions, [], undefined, undefined, { emptyWindow: true, offersWorktreeFilter: createOffersWorktreeFilter.call({ workspaceContextService: window }) });
 		const state = () => ({

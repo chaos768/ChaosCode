@@ -9,14 +9,15 @@ import { toErrorMessage } from '../../../../../base/common/errorMessage.js';
 import { MarkdownString } from '../../../../../base/common/htmlContent.js';
 import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { revive } from '../../../../../base/common/marshalling.js';
+import { Schemas } from '../../../../../base/common/network.js';
 import { equals } from '../../../../../base/common/objects.js';
-import { isEqual, joinPath } from '../../../../../base/common/resources.js';
+import { basename, isEqual, joinPath } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { IEnvironmentService } from '../../../../../platform/environment/common/environment.js';
-import { FileOperationResult, IFileService, toFileOperationResult } from '../../../../../platform/files/common/files.js';
+import { FileOperationResult, IFileService, IFileStat, toFileOperationResult } from '../../../../../platform/files/common/files.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
@@ -25,6 +26,7 @@ import { IUserDataProfilesService } from '../../../../../platform/userDataProfil
 import { IAnyWorkspaceIdentifier, isEmptyWorkspaceIdentifier, IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import { Dto } from '../../../../services/extensions/common/proxyIdentifier.js';
 import { ILifecycleService } from '../../../../services/lifecycle/common/lifecycle.js';
+import { IAgentsModeService } from '../../../../services/agentsMode/common/agentsMode.js';
 import { IWorkspaceEditingService } from '../../../../services/workspaces/common/workspaceEditing.js';
 import { getStatsForSession } from '../chat.js';
 import { IChatSessionStats, IChatSessionTiming, ResponseModelState } from '../chatService/chatService.js';
@@ -40,6 +42,18 @@ const maxPersistedSessions = 400;
 const ChatIndexStorageKey = 'chat.ChatSessionStore.index';
 const ChatTransferIndexStorageKey = 'ChatSessionStore.transferIndex';
 
+const RELOCATED_SESSION_SCAN_TTL_MS = 30 * 1000;
+const RELOCATED_SESSION_INITIAL_CHUNK_BYTES = 256 * 1024;
+const RELOCATED_SESSION_INITIAL_MAX_BYTES = 64 * 1024 * 1024;
+const NO_WORKSPACE_STORAGE_ID = 'no-workspace';
+const SESSION_FILE_EXTENSION_PATTERN = /^(.+)\.(jsonl|json)$/;
+
+interface IRelocatedChatSession {
+	readonly sessionId: string;
+	readonly sourceRoot: URI;
+	readonly metadata: IChatSessionEntryMetadata;
+}
+
 export class ChatSessionStore extends Disposable {
 	private storageRoot: URI;
 	private readonly previousEmptyWindowStorageRoot: URI | undefined;
@@ -49,6 +63,9 @@ export class ChatSessionStore extends Disposable {
 
 	private storeTask: Promise<void> | undefined;
 	private shuttingDown = false;
+
+	private relocatedSessionCache: { readonly contextKey: string; readonly scannedAt: number; readonly sessions: Map<string, IRelocatedChatSession> } | undefined;
+	private readonly relocatedWorkingDirectoryCache = new Map<string, { readonly contextKey: string; readonly resolvedAt: number; readonly resolved: string | undefined }>();
 
 	constructor(
 		@IFileService private readonly fileService: IFileService,
@@ -63,6 +80,7 @@ export class ChatSessionStore extends Disposable {
 		@IWorkspaceEditingService private readonly workspaceEditingService: IWorkspaceEditingService,
 		@IDialogService private readonly dialogService: IDialogService,
 		@IOpenerService private readonly openerService: IOpenerService,
+		@IAgentsModeService private readonly agentsModeService: IAgentsModeService,
 	) {
 		super();
 
@@ -699,8 +717,344 @@ export class ChatSessionStore extends Disposable {
 				}
 				return undefined;
 			}
-			return this.readSessionFromLocation(storageLocation.flat, storageLocation.log, sessionId);
+			const current = await this.readSessionFromLocation(storageLocation.flat, storageLocation.log, sessionId);
+			if (current) {
+				return current;
+			}
+			return this.readRelocatedSession(sessionId, storageLocation);
 		});
+	}
+
+	/**
+	 * Local chat sessions whose project folder no longer exists at the recorded
+	 * location, stored by the workspace that used to own them. They are listed
+	 * in the current window so they can be continued in one of its folders.
+	 */
+	async getRelocatedSessionEntries(excludeSessionIds: ReadonlySet<string>): Promise<IChatSessionEntryMetadata[]> {
+		const sessions = await this.getRelocatedSessions();
+		return Array.from(sessions.values())
+			.filter(session => !excludeSessionIds.has(session.sessionId))
+			.map(session => session.metadata);
+	}
+
+	private async readRelocatedSession(sessionId: string, targetLocation: ReturnType<ChatSessionStore['getStorageLocation']>): Promise<ISerializedChatDataReference | undefined> {
+		const relocated = await this.findRelocatedSession(sessionId);
+		if (!relocated) {
+			return undefined;
+		}
+		const sourceLog = joinPath(relocated.sourceRoot, `${sessionId}.jsonl`);
+		const sourceFlat = joinPath(relocated.sourceRoot, `${sessionId}.json`);
+		const hasSourceLog = await this.fileExists(sourceLog);
+		const hasSourceFlat = await this.fileExists(sourceFlat);
+		if (!hasSourceLog && !hasSourceFlat) {
+			this.relocatedSessionCache?.sessions.delete(sessionId);
+			return undefined;
+		}
+
+		const result = await this.readSessionFromLocation(sourceFlat, hasSourceLog ? sourceLog : undefined, sessionId);
+		if (!result) {
+			return undefined;
+		}
+
+		const copied = await this.adoptRelocatedSessionFiles({ sourceLog, sourceFlat, hasSourceLog, hasSourceFlat }, targetLocation);
+		const serializer = copied ? result.serializer : new ChatSessionOperationLog();
+
+		const normalized = result.value as ISerializableChatData;
+		try {
+			const metadata = getSessionMetadata(normalized, undefined);
+			const index = this.internalGetIndex();
+			this.setIndexEntry(index, sessionId, { ...metadata, sessionId, workingDirectory: normalized.workingDirectory });
+			this.flushIndexIfChanged('Error writing index after adopting relocated chat session');
+		} catch (e) {
+			this.reportError('relocatedSessionIndex', `Error indexing adopted chat session ${sessionId}`, e);
+		}
+
+		this.relocatedSessionCache?.sessions.delete(sessionId);
+		this.logService.info(`ChatSessionStore: Adopted chat session ${sessionId} from ${relocated.sourceRoot.toString()}`);
+		return { value: result.value, serializer };
+	}
+
+	private async adoptRelocatedSessionFiles(
+		source: { readonly sourceLog: URI; readonly sourceFlat: URI; readonly hasSourceLog: boolean; readonly hasSourceFlat: boolean },
+		target: ReturnType<ChatSessionStore['getStorageLocation']>,
+	): Promise<boolean> {
+		let copiedReadSource = false;
+		if (source.hasSourceLog && target.log) {
+			copiedReadSource = await this.copySessionFile(source.sourceLog, target.log);
+		}
+		if (source.hasSourceFlat) {
+			const copiedFlat = await this.copySessionFile(source.sourceFlat, target.flat);
+			if (!source.hasSourceLog) {
+				copiedReadSource = copiedFlat;
+			}
+		}
+		return copiedReadSource;
+	}
+
+	private async copySessionFile(source: URI, target: URI): Promise<boolean> {
+		try {
+			await this.fileService.copy(source, target, false);
+			return true;
+		} catch (e) {
+			if (toFileOperationResult(e) === FileOperationResult.FILE_MOVE_CONFLICT) {
+				return true;
+			}
+			this.reportError('relocatedSessionCopy', `Error copying chat session file from ${source.toString()} to ${target.toString()}`, e);
+			return false;
+		}
+	}
+
+	private async findRelocatedSession(sessionId: string): Promise<IRelocatedChatSession | undefined> {
+		const cached = this.relocatedSessionCache?.sessions.get(sessionId);
+		if (cached) {
+			return cached;
+		}
+		const sessions = await this.getRelocatedSessions();
+		return sessions.get(sessionId);
+	}
+
+	private async getRelocatedSessions(): Promise<Map<string, IRelocatedChatSession>> {
+		const contextKey = this.relocatedContextKey();
+		const cached = this.relocatedSessionCache;
+		if (cached && cached.contextKey === contextKey && Date.now() - cached.scannedAt < RELOCATED_SESSION_SCAN_TTL_MS) {
+			return cached.sessions;
+		}
+		const sessions = await this.scanRelocatedSessions();
+		this.relocatedSessionCache = { contextKey, scannedAt: Date.now(), sessions };
+		return sessions;
+	}
+
+	/** Changes whenever the folders a relocated session could move to change. */
+	private relocatedContextKey(): string {
+		return `${this.storageRoot.toString()}|${this.getWindowFolders().map(folder => folder.toString()).join(',')}`;
+	}
+
+	private async scanRelocatedSessions(): Promise<Map<string, IRelocatedChatSession>> {
+		const sessions = new Map<string, IRelocatedChatSession>();
+		if (this.getWindowFolders().length === 0) {
+			return sessions;
+		}
+
+		const workspaceStorageHome = this.environmentService.workspaceStorageHome;
+		let storageRoot: IFileStat;
+		try {
+			storageRoot = await this.fileService.resolve(workspaceStorageHome);
+		} catch (e) {
+			if (toFileOperationResult(e) !== FileOperationResult.FILE_NOT_FOUND) {
+				this.reportError('relocatedSessionScan', `Error reading workspace storage folder ${workspaceStorageHome.toString()}`, e);
+			}
+			return sessions;
+		}
+
+		const currentWorkspaceId = this.workspaceContextService.getWorkspace().id;
+		for (const workspaceFolder of storageRoot.children ?? []) {
+			if (!workspaceFolder.isDirectory || workspaceFolder.name === currentWorkspaceId || workspaceFolder.name === NO_WORKSPACE_STORAGE_ID) {
+				continue;
+			}
+			const sessionsRoot = joinPath(workspaceFolder.resource, 'chatSessions');
+			if (isEqual(sessionsRoot, this.storageRoot) || !await this.isOrphanedWorkspaceStorage(workspaceFolder.resource)) {
+				continue;
+			}
+			let sessionsDirectory: IFileStat;
+			try {
+				sessionsDirectory = await this.fileService.resolve(sessionsRoot);
+			} catch (e) {
+				if (toFileOperationResult(e) !== FileOperationResult.FILE_NOT_FOUND) {
+					this.reportError('relocatedSessionScan', `Error reading chat sessions folder ${sessionsRoot.toString()}`, e);
+				}
+				continue;
+			}
+			for (const file of sessionsDirectory.children ?? []) {
+				if (file.isDirectory) {
+					continue;
+				}
+				const match = SESSION_FILE_EXTENSION_PATTERN.exec(file.name);
+				if (!match) {
+					continue;
+				}
+				const [, sessionId, extension] = match;
+				const isLog = extension === 'jsonl';
+				const existing = sessions.get(sessionId);
+				if (existing && !isLog) {
+					// A log file is newer than a flat snapshot of the same session.
+					continue;
+				}
+				const metadata = await this.readRelocatedSessionMetadata(file.resource, isLog);
+				if (metadata) {
+					sessions.set(sessionId, { sessionId, sourceRoot: sessionsRoot, metadata });
+				}
+			}
+		}
+		return sessions;
+	}
+
+	private async isOrphanedWorkspaceStorage(workspaceStorageFolder: URI): Promise<boolean> {
+		const metaResource = joinPath(workspaceStorageFolder, 'workspace.json');
+		let raw: string;
+		try {
+			raw = (await this.fileService.readFile(metaResource)).value.toString();
+		} catch (e) {
+			if (toFileOperationResult(e) !== FileOperationResult.FILE_NOT_FOUND) {
+				this.reportError('relocatedSessionScan', `Error reading workspace metadata ${metaResource.toString()}`, e);
+			}
+			return false;
+		}
+
+		let meta: { folder?: unknown; workspace?: unknown };
+		try {
+			meta = JSON.parse(raw);
+		} catch (e) {
+			this.logService.warn(`ChatSessionStore: Ignoring invalid workspace metadata ${metaResource.toString()}`, toErrorMessage(e));
+			return false;
+		}
+
+		const recorded = typeof meta.folder === 'string' ? meta.folder : typeof meta.workspace === 'string' ? meta.workspace : undefined;
+		if (!recorded) {
+			return false;
+		}
+		let recordedUri: URI;
+		try {
+			recordedUri = URI.parse(recorded);
+		} catch (e) {
+			this.logService.warn(`ChatSessionStore: Ignoring invalid workspace location ${recorded}`, toErrorMessage(e));
+			return false;
+		}
+		return recordedUri.scheme === Schemas.file && !await this.fileExists(recordedUri);
+	}
+
+	private async readRelocatedSessionMetadata(resource: URI, isLog: boolean): Promise<IChatSessionEntryMetadata | undefined> {
+		let parsed: unknown;
+		if (isLog) {
+			const firstLine = await this.readFirstLine(resource);
+			if (!firstLine) {
+				return undefined;
+			}
+			try {
+				const entry = JSON.parse(firstLine) as { kind?: unknown; v?: unknown };
+				if (entry.kind !== 0) {
+					return undefined;
+				}
+				parsed = entry.v;
+			} catch (e) {
+				this.logService.warn(`ChatSessionStore: Ignoring unreadable chat session log ${resource.toString()}`, toErrorMessage(e));
+				return undefined;
+			}
+		} else {
+			try {
+				parsed = JSON.parse((await this.fileService.readFile(resource)).value.toString());
+			} catch (e) {
+				if (toFileOperationResult(e) === FileOperationResult.FILE_NOT_FOUND) {
+					return undefined;
+				}
+				this.logService.warn(`ChatSessionStore: Ignoring unreadable chat session file ${resource.toString()}`, toErrorMessage(e));
+				return undefined;
+			}
+		}
+
+		if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { requests?: unknown }).requests)) {
+			return undefined;
+		}
+		const metadata = getSessionMetadata(parsed as ISerializableChatData, undefined);
+		return metadata.isEmpty || metadata.initialLocation !== ChatAgentLocation.Chat ? undefined : metadata;
+	}
+
+	private async readFirstLine(resource: URI): Promise<string | undefined> {
+		const buffers: VSBuffer[] = [];
+		let offset = 0;
+		while (offset < RELOCATED_SESSION_INITIAL_MAX_BYTES) {
+			const length = Math.min(RELOCATED_SESSION_INITIAL_CHUNK_BYTES, RELOCATED_SESSION_INITIAL_MAX_BYTES - offset);
+			let chunk: VSBuffer;
+			try {
+				chunk = (await this.fileService.readFile(resource, { position: offset, length })).value;
+			} catch (e) {
+				if (toFileOperationResult(e) !== FileOperationResult.FILE_NOT_FOUND) {
+					this.reportError('relocatedSessionRead', `Error reading chat session file ${resource.toString()}`, e);
+				}
+				return undefined;
+			}
+			if (chunk.byteLength === 0) {
+				break;
+			}
+			const newline = chunk.buffer.indexOf(0x0a);
+			if (newline !== -1) {
+				return VSBuffer.concat([...buffers, VSBuffer.wrap(chunk.buffer.subarray(0, newline))]).toString();
+			}
+			buffers.push(chunk);
+			offset += chunk.byteLength;
+			if (chunk.byteLength < length) {
+				break;
+			}
+		}
+		return buffers.length > 0 ? VSBuffer.concat(buffers).toString() : undefined;
+	}
+
+	/** The current window folder to use when the recorded working directory is gone. */
+	async relocateWorkingDirectory(workingDirectory: string | undefined): Promise<string | undefined> {
+		if (!workingDirectory) {
+			return workingDirectory;
+		}
+		const contextKey = this.relocatedContextKey();
+		const cached = this.relocatedWorkingDirectoryCache.get(workingDirectory);
+		if (cached && cached.contextKey === contextKey && Date.now() - cached.resolvedAt < RELOCATED_SESSION_SCAN_TTL_MS) {
+			return cached.resolved;
+		}
+		const resolved = await this.computeRelocatedWorkingDirectory(workingDirectory);
+		this.relocatedWorkingDirectoryCache.set(workingDirectory, { contextKey, resolvedAt: Date.now(), resolved });
+		return resolved;
+	}
+
+	private async computeRelocatedWorkingDirectory(workingDirectory: string): Promise<string> {
+		let recorded: URI;
+		try {
+			recorded = URI.parse(workingDirectory);
+		} catch (e) {
+			this.logService.warn(`ChatSessionStore: Ignoring invalid working directory ${workingDirectory}`, toErrorMessage(e));
+			return workingDirectory;
+		}
+		if (recorded.scheme !== Schemas.file || await this.fileExists(recorded)) {
+			return workingDirectory;
+		}
+		const target = await this.resolveRelocationTarget(recorded);
+		if (!target) {
+			return workingDirectory;
+		}
+		this.logService.info(`ChatSessionStore: Relocated chat session working directory from ${workingDirectory} to ${target.toString()}`);
+		return target.toString();
+	}
+
+	private async resolveRelocationTarget(recorded: URI): Promise<URI | undefined> {
+		const existing: { readonly uri: URI; readonly name: string }[] = [];
+		for (const folder of this.getWindowFolders()) {
+			if (folder.scheme === Schemas.file && await this.fileExists(folder)) {
+				existing.push({ uri: folder, name: basename(folder).toLowerCase() });
+			}
+		}
+		if (existing.length === 0) {
+			return undefined;
+		}
+		const recordedName = basename(recorded).toLowerCase();
+		return existing.find(folder => folder.name === recordedName)?.uri ?? existing[0].uri;
+	}
+
+	/**
+	 * Folders of the window itself. In Agents mode the workspace context shows
+	 * the session's workspace instead, so the window's own folders are the
+	 * project location to fall back to when a recorded folder is gone.
+	 */
+	private getWindowFolders(): readonly URI[] {
+		if (this.agentsModeService.isActive && this.agentsModeService.windowFolders.length > 0) {
+			return this.agentsModeService.windowFolders;
+		}
+		return this.workspaceContextService.getWorkspace().folders.map(folder => folder.uri);
+	}
+
+	private async fileExists(resource: URI): Promise<boolean> {
+		try {
+			return await this.fileService.exists(resource);
+		} catch (e) {
+			this.reportError('relocatedSessionExists', `Error checking whether ${resource.toString()} exists`, e);
+			return false;
+		}
 	}
 
 	private async readSessionFromLocation(flatStorageLocation: URI, logStorageLocation: URI | undefined, sessionId: string): Promise<ISerializedChatDataReference | undefined> {
@@ -757,7 +1111,12 @@ export class ChatSessionStore extends Disposable {
 				}
 			}
 
-			return { value: normalizeSerializableChatData(session), serializer: log };
+			const normalized = normalizeSerializableChatData(session);
+			const workingDirectory = await this.relocateWorkingDirectory(normalized.workingDirectory);
+			return {
+				value: workingDirectory === normalized.workingDirectory ? normalized : { ...normalized, workingDirectory },
+				serializer: log,
+			};
 		} catch (err) {
 			this.reportError('malformedSession', `Malformed session data in ${fromLocation.fsPath}: [${rawData.slice(0, 20).toString()}${rawData.byteLength > 20 ? '...' : ''}]`, err);
 			return undefined;
@@ -964,6 +1323,7 @@ function getSessionMetadata(session: ChatModel | ISerializableChatData, previous
 		isEmpty: session.requests.length === 0,
 		isExternal: false,
 		lastResponseState: ResponseModelState.Complete,
+		workingDirectory: session.workingDirectory,
 	};
 }
 

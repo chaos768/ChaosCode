@@ -425,6 +425,14 @@ export class ContentHoverWidgetWrapper extends Disposable implements IHoverWidge
 		return this._contentHoverWidget.isResizing;
 	}
 
+	public get isOverlayHosted(): boolean {
+		return this._contentHoverWidget.isOverlayHosted;
+	}
+
+	public isOverlayHovered(): boolean {
+		return this._contentHoverWidget.isOverlayHovered();
+	}
+
 	public get widget() {
 		return this._contentHoverWidget;
 	}

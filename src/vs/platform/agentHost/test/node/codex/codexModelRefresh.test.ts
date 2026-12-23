@@ -1650,7 +1650,7 @@ suite('CodexAgent model refresh', () => {
 
 	test('advertises multiple working directories by default', () => {
 		const agent = createAgent(disposables, async () => []);
-		assert.deepStrictEqual(agent.getDescriptor().capabilities?.multipleWorkingDirectories, { immutablePrimary: true });
+		assert.deepStrictEqual(agent.getDescriptor().capabilities?.multipleWorkingDirectories, { immutablePrimary: true, primaryReplacement: true });
 	});
 });
 

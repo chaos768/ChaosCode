@@ -12,10 +12,31 @@ const shapeChannel = 'vscode:pageMenuShape';
 const menuPrefix = 'chaos-page-menu-';
 const maxRegions = 64;
 
+type OverlayMode = 'passive' | 'interactive' | 'focus';
+
+function parseMode(value: unknown, regionCount: number): OverlayMode {
+	if (value === 'focus' || value === 'interactive' || value === 'passive') {
+		return value;
+	}
+	return regionCount ? 'interactive' : 'passive';
+}
+
+function hideChild(child: BrowserWindow, parent: BrowserWindow): void {
+	if (child.isDestroyed()) {
+		return;
+	}
+	const restoreFocus = !parent.isDestroyed() && child.isFocused() && parent.isVisible() && !parent.isMinimized();
+	child.hide();
+	if (restoreFocus) {
+		parent.focus();
+	}
+}
+
 /** Only a registered workbench can request a single-use child of its own window. */
 export class PageMenuWindows {
 	private readonly tickets = new WeakMap<WebContents, string>();
 	private readonly children = new WeakMap<WebContents, BrowserWindow>();
+	private readonly modes = new WeakMap<BrowserWindow, OverlayMode>();
 	private readonly opening = new Set<number>();
 
 	constructor(private readonly isWorkbench: (owner: WebContents) => boolean) {
@@ -28,15 +49,17 @@ export class PageMenuWindows {
 			this.tickets.set(owner, ticket);
 			return ticket;
 		});
-		validatedIpcMain.on(shapeChannel, (event, regions: Electron.Rectangle[], viewportWidth?: number, viewportHeight?: number) => {
+		validatedIpcMain.on(shapeChannel, (event, regions: Electron.Rectangle[], viewportWidth?: number, viewportHeight?: number, requestedMode?: unknown) => {
 			const owner = event.sender;
 			const child = this.children.get(owner);
 			const parent = BrowserWindow.fromWebContents(owner);
 			if (!child || child.isDestroyed() || !parent || event.senderFrame !== owner.mainFrame || !Array.isArray(regions)) {
 				return;
 			}
+			const mode = parseMode(requestedMode, regions.length);
 			if (!regions.length || regions.length > maxRegions || !parent.isVisible() || parent.isMinimized()) {
-				child.hide();
+				this.modes.delete(child);
+				hideChild(child, parent);
 				return;
 			}
 			const bounds = parent.getContentBounds();
@@ -57,12 +80,28 @@ export class PageMenuWindows {
 				}
 			}
 			if (!shape.length || (!parent.isFocused() && !child.isFocused())) {
-				child.hide();
+				this.modes.delete(child);
+				hideChild(child, parent);
 				return;
 			}
 			child.setShape(shape);
+			if (mode === 'passive') {
+				child.setIgnoreMouseEvents(true, { forward: true });
+			} else {
+				child.setIgnoreMouseEvents(false);
+			}
+			const previousMode = this.modes.get(child) ?? 'passive';
+			this.modes.set(child, mode);
 			if (!child.isVisible()) {
-				child.show();
+				if (mode === 'focus') {
+					child.show();
+				} else {
+					child.showInactive();
+				}
+			} else if (mode === 'focus' && previousMode !== 'focus' && !child.isFocused()) {
+				child.focus();
+			} else if (previousMode === 'focus' && mode !== 'focus' && child.isFocused()) {
+				parent.focus();
 			}
 		});
 	}
@@ -93,6 +132,22 @@ export class PageMenuWindows {
 			child.webContents.setZoomFactor(owner.getZoomFactor());
 			child.setBounds(parent.getContentBounds());
 			child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			const syncBounds = () => {
+				if (!child.isDestroyed() && !parent.isDestroyed()) {
+					child.setBounds(parent.getContentBounds());
+				}
+			};
+			const syncZoom = () => {
+				if (!child.isDestroyed() && !owner.isDestroyed()) {
+					child.webContents.setZoomFactor(owner.getZoomFactor());
+				}
+			};
+			const onMinimize = () => {
+				if (!child.isDestroyed()) {
+					this.modes.delete(child);
+					child.hide();
+				}
+			};
 			const destroy = () => {
 				if (!child.isDestroyed()) {
 					child.destroy();
@@ -100,18 +155,19 @@ export class PageMenuWindows {
 			};
 			owner.once('did-start-loading', destroy);
 			parent.once('closed', destroy);
-			parent.on('resize', destroy);
-			parent.on('move', destroy);
-			parent.on('minimize', destroy);
-			owner.on('zoom-changed', destroy);
+			parent.on('resize', syncBounds);
+			parent.on('move', syncBounds);
+			parent.on('minimize', onMinimize);
+			owner.on('zoom-changed', syncZoom);
 			child.once('closed', () => {
 				this.children.delete(owner);
+				this.modes.delete(child);
 				owner.removeListener('did-start-loading', destroy);
 				parent.removeListener('closed', destroy);
-				parent.removeListener('resize', destroy);
-				parent.removeListener('move', destroy);
-				parent.removeListener('minimize', destroy);
-				owner.removeListener('zoom-changed', destroy);
+				parent.removeListener('resize', syncBounds);
+				parent.removeListener('move', syncBounds);
+				parent.removeListener('minimize', onMinimize);
+				owner.removeListener('zoom-changed', syncZoom);
 			});
 		};
 		owner.once('did-create-window', onChild);

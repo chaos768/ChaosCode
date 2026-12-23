@@ -1,0 +1,60 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import './media/backgroundImage.css';
+import * as css from '../../../../base/browser/cssValue.js';
+import { $ } from '../../../../base/browser/dom.js';
+import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { URI } from '../../../../base/common/uri.js';
+import { ColorScheme } from '../../../../platform/theme/common/theme.js';
+import { BackgroundImageBlendMode, BackgroundImageSize, resolveBackgroundImageBlendMode, resolveBackgroundImageLayout } from './backgroundImage.js';
+
+export const WORKBENCH_BACKGROUND_IMAGE_LAYER_CLASS = 'workbench-background-image-layer';
+
+export interface IWorkbenchBackgroundImageRenderState {
+	readonly image: URI;
+	readonly opacity: number;
+	readonly blur: number;
+	readonly size: BackgroundImageSize;
+	readonly blendMode: BackgroundImageBlendMode;
+	readonly colorScheme: ColorScheme;
+}
+
+/**
+ * Paints the workbench background image as a pointer-transparent layer above the workbench,
+ * which blends the image with the theme colors instead of replacing them.
+ */
+export class WorkbenchBackgroundImageRenderer extends Disposable {
+
+	private readonly layer: HTMLElement;
+
+	constructor(container: HTMLElement) {
+		super();
+
+		this.layer = $('.' + WORKBENCH_BACKGROUND_IMAGE_LAYER_CLASS);
+		this.layer.setAttribute('aria-hidden', 'true');
+		this.layer.style.display = 'none';
+		container.appendChild(this.layer);
+		this._register(toDisposable(() => this.layer.remove()));
+	}
+
+	setBackground(state: IWorkbenchBackgroundImageRenderState | undefined): void {
+		if (!state) {
+			this.layer.style.display = 'none';
+			this.layer.style.backgroundImage = '';
+			return;
+		}
+
+		const layout = resolveBackgroundImageLayout(state.size);
+		this.layer.style.display = '';
+		this.layer.style.backgroundImage = css.asCSSUrl(state.image);
+		this.layer.style.backgroundSize = layout.backgroundSize;
+		this.layer.style.backgroundRepeat = layout.backgroundRepeat;
+		this.layer.style.backgroundPosition = layout.backgroundPosition;
+		this.layer.style.opacity = `${state.opacity}`;
+		this.layer.style.filter = state.blur > 0 ? `blur(${state.blur}px)` : '';
+		this.layer.style.mixBlendMode = resolveBackgroundImageBlendMode(state.blendMode, state.colorScheme);
+	}
+}

@@ -629,19 +629,22 @@ export class ChatService extends Disposable implements IChatService {
 	 */
 	async getHistorySessionItems(): Promise<IChatDetail[]> {
 		const index = await this._chatSessionStore.getIndex();
-		return Object.values(index)
+		const currentEntries = Object.values(index);
+		const relocatedEntries = await this._chatSessionStore.getRelocatedSessionEntries(new Set(Object.keys(index)));
+		const historyEntries = [...currentEntries, ...relocatedEntries]
 			.filter(entry => !entry.isExternal)
-			.filter(entry => !this._sessionModels.has(LocalChatSessionUri.forSession(entry.sessionId)) && entry.initialLocation === ChatAgentLocation.Chat && !entry.isEmpty)
-			.map((entry): IChatDetail => {
-				const sessionResource = LocalChatSessionUri.forSession(entry.sessionId);
-				const { workingDirectory: workingDirectoryStr, ...rest } = entry;
-				return ({
-					...rest,
-					sessionResource,
-					isActive: this._sessionModels.has(sessionResource),
-					workingDirectory: workingDirectoryStr ? URI.parse(workingDirectoryStr) : undefined,
-				});
-			});
+			.filter(entry => !this._sessionModels.has(LocalChatSessionUri.forSession(entry.sessionId)) && entry.initialLocation === ChatAgentLocation.Chat && !entry.isEmpty);
+		return Promise.all(historyEntries.map(async (entry): Promise<IChatDetail> => {
+			const sessionResource = LocalChatSessionUri.forSession(entry.sessionId);
+			const { workingDirectory: workingDirectoryStr, ...rest } = entry;
+			const relocatedWorkingDirectory = await this._chatSessionStore.relocateWorkingDirectory(workingDirectoryStr);
+			return {
+				...rest,
+				sessionResource,
+				isActive: this._sessionModels.has(sessionResource),
+				workingDirectory: relocatedWorkingDirectory ? URI.parse(relocatedWorkingDirectory) : undefined,
+			};
+		}));
 	}
 
 	async getMetadataForSession(sessionResource: URI): Promise<IChatDetail | undefined> {

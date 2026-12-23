@@ -65,7 +65,7 @@ suite('EditorWindowSessionsList', () => {
 		const chat = ChatContextKeys.enabled.bindTo(contextKeyService);
 		workspaces.set(true);
 		chat.set(true);
-		return { provider: new ChatViewSessionsListProvider(window, contextKeyService), workspaces, chat };
+		return { provider: new ChatViewSessionsListProvider(window, contextKeyService, new TestConfigurationService()), workspaces, chat };
 	}
 
 	test('the providers list only the sessions of the window\'s folders in a folder window, and every session in a plain empty window and in the Agents window', () => {

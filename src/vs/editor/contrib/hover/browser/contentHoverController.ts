@@ -52,6 +52,7 @@ export class ContentHoverController extends Disposable implements IEditorContrib
 
 	private _mouseMoveEvent: IEditorMouseEvent | undefined;
 	private _reactToEditorMouseMoveRunner: RunOnceScheduler;
+	private readonly _overlayLeaveTimer: RunOnceScheduler;
 
 	private _hoverSettings!: IHoverSettings;
 	private _isMouseDown: boolean = false;
@@ -72,6 +73,7 @@ export class ContentHoverController extends Disposable implements IEditorContrib
 				}
 			}, 0
 		));
+		this._overlayLeaveTimer = this._register(new RunOnceScheduler(() => this._checkOverlayMouseLeave(), 80));
 		this._register(_contextMenuService.onDidShowContextMenu(() => {
 			this.hideContentHover();
 			this._ignoreMouseEvents = true;
@@ -167,6 +169,7 @@ export class ContentHoverController extends Disposable implements IEditorContrib
 	}
 
 	private _onEditorMouseLeave(mouseEvent: IPartialEditorMouseEvent): void {
+		this._overlayLeaveTimer.cancel();
 		if (this._ignoreMouseEvents) {
 			return;
 		}
@@ -183,6 +186,24 @@ export class ContentHoverController extends Disposable implements IEditorContrib
 			return;
 		}
 		if (_sticky) {
+			return;
+		}
+		if (this._contentWidget?.isOverlayHosted) {
+			if (this._contentWidget.isOverlayHovered() || this._contentWidget.isFocused || this._contentWidget.isResizing) {
+				return;
+			}
+			this._overlayLeaveTimer.schedule();
+			return;
+		}
+		this.hideContentHover();
+	}
+
+	private _checkOverlayMouseLeave(): void {
+		const contentWidget = this._contentWidget;
+		if (!contentWidget?.isOverlayHosted || this.shouldKeepOpenOnEditorMouseMoveOrLeave) {
+			return;
+		}
+		if (contentWidget.isOverlayHovered() || contentWidget.isFocused || contentWidget.isResizing) {
 			return;
 		}
 		this.hideContentHover();
@@ -230,6 +251,7 @@ export class ContentHoverController extends Disposable implements IEditorContrib
 	}
 
 	private _onEditorMouseMove(mouseEvent: IEditorMouseEvent): void {
+		this._overlayLeaveTimer.cancel();
 		if (this._ignoreMouseEvents) {
 			return;
 		}

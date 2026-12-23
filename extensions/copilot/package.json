@@ -6265,7 +6265,7 @@
     "vite": "^8.4.0",
     "vite-plugin-wasm": "^3.6.0",
     "vitest": "^4.1.8",
-    "vscode-languageserver-protocol": "^3.17.5",
+    "vscode-languageserver-protocol": "3.17.5",
     "vscode-languageserver-textdocument": "^1.0.12",
     "yaml": "^2.8.0",
     "yargs": "^17.7.2",

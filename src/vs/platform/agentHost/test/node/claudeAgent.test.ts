@@ -1446,7 +1446,7 @@ suite('ClaudeAgent', () => {
 		const desc = agent.getDescriptor();
 		assert.deepStrictEqual(
 			{ provider: desc.provider, displayName: desc.displayName, hasDescription: desc.description.length > 0, capabilities: desc.capabilities, agentHostCapabilities: agent.agentHostCapabilities },
-			{ provider: 'claude', displayName: 'Claude', hasDescription: true, capabilities: { multipleChats: { fork: true, sideChat: true }, multipleWorkingDirectories: { immutablePrimary: true } }, agentHostCapabilities: { workspaceConversion: false } },
+			{ provider: 'claude', displayName: 'Claude', hasDescription: true, capabilities: { multipleChats: { fork: true, sideChat: true }, multipleWorkingDirectories: { immutablePrimary: true, primaryReplacement: true } }, agentHostCapabilities: { workspaceConversion: false } },
 		);
 	});
 
@@ -1461,7 +1461,7 @@ suite('ClaudeAgent', () => {
 
 	test('advertises multipleWorkingDirectories by default', () => {
 		const { agent } = createTestContext(disposables);
-		assert.deepStrictEqual(agent.getDescriptor().capabilities?.multipleWorkingDirectories, { immutablePrimary: true });
+		assert.deepStrictEqual(agent.getDescriptor().capabilities?.multipleWorkingDirectories, { immutablePrimary: true, primaryReplacement: true });
 	});
 
 	test('selects provider-native autonomous session config and respects policy', () => {

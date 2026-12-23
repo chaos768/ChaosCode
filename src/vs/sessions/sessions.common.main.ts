@@ -540,6 +540,7 @@ import './contrib/customViewTest/browser/customViewTest.contribution.js';
 
 // Onboarding: the engine + spotlight presentation (from the workbench layer) and
 // the Agents window scenario data.
+import '../workbench/contrib/backgroundImage/browser/backgroundImage.contribution.js';
 import '../workbench/contrib/onboarding/browser/onboarding.contribution.js';
 import '../workbench/contrib/chat/browser/onboarding/modelPickerTryout.contribution.js';
 import '../workbench/contrib/chat/browser/onboarding/agentsWindowTryouts.contribution.js';

@@ -547,6 +547,18 @@ function patchWin32DependenciesTask(destinationFolderName: string) {
 			const basename = path.basename(dep);
 			const fullPath = path.join(cwd, dep);
 
+			// Installing on another platform can leave non-Windows prebuilds (ELF/Mach-O) in node_modules; rcedit only handles PE files.
+			const handle = await fs.promises.open(fullPath, 'r');
+			const magic = Buffer.alloc(2);
+			try {
+				await handle.read(magic, 0, magic.length, 0);
+			} finally {
+				await handle.close();
+			}
+			if (magic.toString('latin1') !== 'MZ') {
+				return;
+			}
+
 			await stripAuthenticodeSignature(fullPath);
 			await rcedit(fullPath, {
 				'file-version': baseVersion,

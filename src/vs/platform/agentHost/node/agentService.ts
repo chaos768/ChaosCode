@@ -13641,7 +13641,7 @@ export class AgentService extends Disposable implements IAgentService {
 		const requiresReviewStateUpdate = action.type === ActionType.ChangesetFilesReviewChanged;
 		const requiresAnnotationsRestore = isAnnotationsAction(action);
 		// Changes to the folders of a session or a chat are serialized with the other changes to the session's folders
-		const requiresWorkspaceChange = action.type === ActionType.SessionWorkingDirectorySet || action.type === ActionType.SessionWorkingDirectoryRemoved;
+		const requiresWorkspaceChange = action.type === ActionType.SessionWorkingDirectorySet || action.type === ActionType.SessionWorkingDirectoryRemoved || action.type === ActionType.SessionWorkingDirectoryReplaced;
 		const requiresChatFolderChange = chatChannel !== undefined && this._isChatWorkingDirectoryAction(action);
 
 		const pending = this._clientDispatchQueues.get(clientId);
@@ -13759,6 +13759,48 @@ export class AgentService extends Disposable implements IAgentService {
 				? await this._rewriteUserMessageAttachments(sessionChannel, channel, action, clientId)
 				: passiveMetadataAction ?? action;
 			const workspaceChange = rewritten;
+			if (workspaceChange.type === ActionType.SessionWorkingDirectoryReplaced
+				&& this._isWorkingDirectoryClient(clientContext.clientType)
+				&& channel === sessionChannel) {
+				// Validated, applied and published as one step, so that a concurrent change of another client sees the result
+				await this._runSessionFolderChange(sessionUri, async () => {
+					const prepared = await this._prepareWorkingDirectoryReplacementAction(sessionChannel, workspaceChange);
+					const original = URI.parse(prepared.directory, true);
+					const replacement = URI.parse(prepared.replacement, true);
+					const state = this._stateManager.getSessionState(sessionChannel);
+					const chats = state?.chats ?? [];
+					const chatUpdates = chats.flatMap(chat => {
+						if (!chat.workingDirectories?.length) {
+							return [];
+						}
+						const next = replaceWorkingDirectoryInList(chat.workingDirectories, original, replacement);
+						return equals(next, chat.workingDirectories) ? [] : [{ chat, current: chat.workingDirectories, next }];
+					});
+					for (const { chat, current, next } of chatUpdates) {
+						await this._persistChatWorkingDirectories(sessionUri, URI.parse(chat.resource), next, current, () => {
+							if (!this._stateManager.getSessionState(sessionChannel)?.chats.some(candidate => candidate.resource === chat.resource)) {
+								throw new Error(`Chat ${chat.resource} was removed while replacing its working directory.`);
+							}
+						});
+					}
+					const meta = this._stateManager.getSessionState(sessionChannel)?._meta;
+					if (meta) {
+						this._stateManager.setSessionMeta(sessionChannel, withReplacedFolderGitHubState(meta, prepared.directory, prepared.replacement));
+					}
+					this._dispatchActionNow(channel, sessionChannel, prepared, clientId, clientSeq, clientContext, credentials, permissionFeedback);
+					for (const { chat, current, next } of chatUpdates) {
+						this._applyChatWorkingDirectories(sessionUri, URI.parse(chat.resource), next, current);
+					}
+					const sessionDirectories = this._stateManager.getSessionSummary(sessionChannel)?.workingDirectories ?? [];
+					const inheritedChats = chats
+						.filter(chat => chat.workingDirectories === undefined && chat.origin?.kind !== ChatOriginKind.Tool)
+						.map(chat => ({ chat: chat.resource, isDefault: this._chatOwnership.isDefaultChat(sessionChannel, chat.resource) }));
+					await this._recordLaunchDirectories(sessionUri, inheritedChats, sessionDirectories);
+					await this._persistSessionWorkingDirectories(sessionUri);
+					void this._gitStateService.refreshSessionGitState(sessionChannel, undefined, { force: true });
+				});
+				return;
+			}
 			if ((workspaceChange.type === ActionType.SessionWorkingDirectorySet || workspaceChange.type === ActionType.SessionWorkingDirectoryRemoved)
 				&& this._isWorkingDirectoryClient(clientContext.clientType)
 				&& channel === sessionChannel) {
@@ -13872,6 +13914,50 @@ export class AgentService extends Disposable implements IAgentService {
 			}
 		}
 		return resolved;
+	}
+
+	/**
+	 * Authoritative gate for a client replacing a working directory whose folder
+	 * moved (for example, a project the user relocated). The session must be ready
+	 * on a provider that advertises `primaryReplacement`; the replaced directory
+	 * must be one of the session's folders and no longer exist on disk, while the
+	 * replacement must be an existing file folder. Returns the canonicalized
+	 * action on success.
+	 */
+	private async _prepareWorkingDirectoryReplacementAction(session: string, action: Extract<SessionWorkingDirectoryAction, { type: ActionType.SessionWorkingDirectoryReplaced }>): Promise<Extract<SessionWorkingDirectoryAction, { type: ActionType.SessionWorkingDirectoryReplaced }>> {
+		const state = this._stateManager.getSessionState(session);
+		const workingDirectories = this._stateManager.getSessionSummary(session)?.workingDirectories;
+		if (!state || state.lifecycle !== SessionLifecycle.Ready || !workingDirectories?.length) {
+			throw new Error(`Session is not ready for working-directory changes: ${session}`);
+		}
+		const sessionUri = URI.parse(session);
+		const provider = this._providerService.getProviderForSession(sessionUri);
+		const capability = provider?.getDescriptor().capabilities?.multipleWorkingDirectories;
+		if (!provider || !capability) {
+			throw new Error(`Provider does not support dynamic working-directory changes: ${AgentSession.provider(sessionUri) ?? '(unknown)'}`);
+		}
+		const resolved = resolveSessionWorkingDirectoryAction(action, workingDirectories, {
+			immutablePrimary: capability.immutablePrimary === true,
+			primaryReplacement: capability.primaryReplacement === true,
+		});
+		if (resolved.type !== ActionType.SessionWorkingDirectoryReplaced) {
+			throw new Error('Expected a working-directory replacement action.');
+		}
+		const original = URI.parse(resolved.directory, true);
+		const replacement = URI.parse(resolved.replacement, true);
+		if (!workingDirectories.some(directory => extUriBiasedIgnorePathCase.isEqual(URI.parse(directory, true), original))) {
+			throw new Error(`Working directory ${original.toString()} is not a folder of session ${session}.`);
+		}
+		if (extUriBiasedIgnorePathCase.isEqual(original, replacement)) {
+			throw new Error('The replacement working directory must differ from the directory it replaces.');
+		}
+		if (await this._fileService.exists(original)) {
+			throw new Error(`Working directory ${original.toString()} still exists and cannot be replaced.`);
+		}
+		if (!await this._fileService.exists(replacement)) {
+			throw new Error(`Replacement working directory ${replacement.toString()} does not exist.`);
+		}
+		return resolved as Extract<SessionWorkingDirectoryAction, { type: ActionType.SessionWorkingDirectoryReplaced }>;
 	}
 
 	/**
@@ -15129,14 +15215,6 @@ export class AgentService extends Disposable implements IAgentService {
 				return;
 			}
 		}
-		// `session/workingDirectoryReplaced` is client-dispatchable in the
-		// protocol, but no provider advertises `primaryReplacement` and the host
-		// has no backend side effect for it. Reject it rather than let the
-		// reducer apply an unvalidated, uncanonicalized mutation.
-		if (action.type === ActionType.SessionWorkingDirectoryReplaced) {
-			this._stateManager.rejectClientAction(channel, action, origin, 'Session working-directory replacement is not supported.');
-			return;
-		}
 		if (action.type === ActionType.SessionWorkingDirectorySet
 			|| action.type === ActionType.SessionWorkingDirectoryRemoved) {
 			if (!this._isWorkingDirectoryClient(clientContext.clientType)) {
@@ -15189,6 +15267,7 @@ export class AgentService extends Disposable implements IAgentService {
 		}
 		if (action.type === ActionType.SessionWorkingDirectorySet
 			|| action.type === ActionType.SessionWorkingDirectoryRemoved
+			|| action.type === ActionType.SessionWorkingDirectoryReplaced
 			|| action.type === ActionType.SessionChatAdded
 			|| action.type === ActionType.SessionChatUpdated
 			|| action.type === ActionType.ChatWorkingDirectorySet
@@ -18253,3 +18332,16 @@ function collectChangesUnderRoot(event: FileChangesEvent, root: URI): IFileChang
 }
 
 type ChatWorkingDirectoryAction = Extract<ChatAction, { type: ActionType.ChatWorkingDirectorySet | ActionType.ChatWorkingDirectoryRemoved }>;
+
+/**
+ * Replaces `original` by `replacement` in a working-directory list, keeping the
+ * entry's position and dropping any duplicate of `replacement` that follows it,
+ * as the session reducer does.
+ */
+function replaceWorkingDirectoryInList(directories: readonly string[], original: URI, replacement: URI): string[] {
+	const isOriginal = (directory: string) => extUriBiasedIgnorePathCase.isEqual(URI.parse(directory, true), original);
+	const isReplacement = (directory: string) => extUriBiasedIgnorePathCase.isEqual(URI.parse(directory, true), replacement);
+	const mapped = directories.map(directory => isOriginal(directory) ? replacement.toString() : directory);
+	const firstReplacement = mapped.findIndex(isReplacement);
+	return mapped.filter((directory, index) => !isReplacement(directory) || index === firstReplacement);
+}

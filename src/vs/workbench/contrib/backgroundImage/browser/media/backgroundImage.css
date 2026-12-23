@@ -1,0 +1,13 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.workbench-background-image-layer {
+	position: fixed;
+	inset: 0;
+	z-index: 2;
+	pointer-events: none;
+	background-position: center center;
+	background-repeat: no-repeat;
+}
