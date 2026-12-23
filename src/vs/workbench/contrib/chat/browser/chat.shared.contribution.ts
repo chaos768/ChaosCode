@@ -1071,6 +1071,17 @@ configurationRegistry.registerConfiguration({
 			minimum: 0,
 			default: 10000,
 		},
+		[ChatConfiguration.AgentHistoryScope]: {
+			type: 'string',
+			scope: ConfigurationScope.APPLICATION,
+			default: 'workspace',
+			enum: ['workspace', 'all'],
+			enumItemLabels: [
+				nls.localize('chat.historyScope.workspace', "Current Workspace"),
+				nls.localize('chat.historyScope.all', "All Workspaces"),
+			],
+			description: nls.localize('chat.historyScope', "Choose which agent sessions appear in Chat. Showing all workspaces does not change the working directory of existing sessions."),
+		},
 		[ChatConfiguration.ChatViewSessionsEnabled]: {
 			type: 'boolean',
 			default: true,

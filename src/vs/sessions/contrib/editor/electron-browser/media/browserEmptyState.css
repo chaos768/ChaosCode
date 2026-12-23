@@ -7,11 +7,11 @@
 	position: relative;
 }
 
-.agent-sessions-workbench .browser-root .browser-welcome-container {
+.agent-sessions-workbench .browser-root .browser-welcome-container:not(.browser-start-page-container) {
 	display: none;
 }
 
-.agent-sessions-workbench .browser-root.sessions-browser-empty > .browser-container-wrapper {
+.agent-sessions-workbench .browser-root.sessions-browser-empty:not(:has(.browser-start-page-container)) > .browser-container-wrapper {
 	position: absolute;
 	inset: 0;
 	pointer-events: none;
@@ -22,7 +22,7 @@
 	display: none;
 }
 
-.agent-sessions-workbench .sessions-browser-empty-state:not([hidden]) {
+.agent-sessions-workbench .sessions-browser-empty-state:not([hidden]):not(:has(~ .browser-container-wrapper .browser-start-page-container)) {
 	display: block;
 	flex: 0 0 auto;
 	width: min(320px, calc(100% - 2 * var(--vscode-spacing-size240)));

@@ -96,15 +96,17 @@ class FavoriteIndicator extends Disposable {
  * Workspace-scoped favorites: persists a set of favorite URLs and surfaces
  * them as URL bar suggestions plus a toggle button in the picker chrome.
  *
- * Favorites are URL strings only — no titles, icons, or other metadata are
- * persisted. We can't reliably capture rich metadata for arbitrary pages
- * across reloads, and keeping the model simple avoids stale-display bugs.
+ * Custom names live separately so existing URL lists stay compatible.
  */
 export class BrowserFavoritesFeature extends BrowserEditorContribution {
 
+	private static readonly NAMES_KEY = 'workbench.browser.favoriteNames';
 	private static readonly STORAGE_KEY = 'workbench.browser.favorites';
 
 	private readonly _onDidChangeState = this._register(new Emitter<void>());
+	private readonly _onDidChangeFavorites = this._register(new Emitter<void>());
+	readonly onDidChangeFavorites = this._onDidChangeFavorites.event;
+	private _names: Record<string, string> = {};
 	private _urls = new Set<string>();
 
 	private readonly _suggestionProvider: IBrowserUrlSuggestionProvider;
@@ -121,12 +123,21 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 	) {
 		super(editor);
 		this._load();
+		this._loadNames();
 		this._isFavoriteContext = CONTEXT_BROWSER_URL_IS_FAVORITED.bindTo(contextKeyService);
 
 		this._indicator = this._register(new FavoriteIndicator(instantiationService, this._keybindingService));
 		this._register(this._indicator.onDidClick(() => this.toggleCurrent()));
 
-		// React to external storage updates (e.g. another window writing the key).
+		this._register(this._storageService.onDidChangeValue(
+			StorageScope.WORKSPACE, BrowserFavoritesFeature.NAMES_KEY, this._store,
+		)(() => {
+			this._loadNames();
+			this._onDidChangeState.fire();
+			this._onDidChangeFavorites.fire();
+		}));
+
+		// Storage notifies all editor groups, including the one that made the change.
 		const storageListenerStore = this._register(new DisposableStore());
 		this._register(this._storageService.onDidChangeValue(
 			StorageScope.WORKSPACE, BrowserFavoritesFeature.STORAGE_KEY, storageListenerStore,
@@ -134,6 +145,7 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 			this._load();
 			this._refresh();
 			this._onDidChangeState.fire();
+			this._onDidChangeFavorites.fire();
 		}));
 
 		this._suggestionProvider = {
@@ -152,11 +164,13 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 						id: 'browser.favorites.delete',
 						iconClass: ThemeIcon.asClassName(Codicon.trash),
 						tooltip: localize('browser.removeFavorite', "Remove from Favorites"),
-						run: () => this._remove(url),
+						run: () => this.removeFavorite(url),
 					};
+					const name = this.getFavoriteName(url);
 					suggestions.push({
 						id: 'favorite:' + url,
-						label: url,
+						label: name || url,
+						description: name ? url : undefined,
 						icon: Codicon.star,
 						apply: target => target.navigate(url),
 						actions: [deleteAction],
@@ -226,6 +240,50 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 		return this._urls.has(url);
 	}
 
+	get favorites(): readonly string[] {
+		return [...this._urls];
+	}
+
+	private _loadNames(): void {
+		this._names = this._storageService.getObject<Record<string, string>>(BrowserFavoritesFeature.NAMES_KEY, StorageScope.WORKSPACE) ?? {};
+	}
+
+	getFavoriteName(url: string): string | undefined {
+		return typeof this._names[url] === 'string' ? this._names[url] : undefined;
+	}
+
+	renameFavorite(url: string, value: string): void {
+		const name = value.trim();
+		if (!this.isFavorite(url) || name === (this.getFavoriteName(url) ?? '')) {
+			return;
+		}
+		const names = { ...this._names };
+		if (name) {
+			names[url] = name;
+		} else {
+			delete names[url];
+		}
+		this._storageService.store(BrowserFavoritesFeature.NAMES_KEY, names, StorageScope.WORKSPACE, StorageTarget.USER);
+	}
+
+	addFavorite(url: string): void {
+		const trimmed = url.trim();
+		if (!trimmed || this._urls.has(trimmed)) {
+			return;
+		}
+		this._urls.add(trimmed);
+		this._persist();
+	}
+
+	removeFavorite(url: string): void {
+		if (!this._urls.has(url)) {
+			return;
+		}
+		this.renameFavorite(url, '');
+		this._urls.delete(url);
+		this._persist();
+	}
+
 	toggleCurrent(): void {
 		const url = this.editor.model?.url;
 		if (url) {
@@ -258,35 +316,19 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 
 	private _toggle(url: string): void {
 		if (this._urls.has(url)) {
-			this._urls.delete(url);
+			this.removeFavorite(url);
 		} else {
-			this._urls.add(url);
+			this.addFavorite(url);
 		}
-		this._storageService.store(
-			BrowserFavoritesFeature.STORAGE_KEY,
-			JSON.stringify([...this._urls]),
-			StorageScope.WORKSPACE,
-			StorageTarget.USER,
-		);
-		this._refresh();
-		this._onDidChangeState.fire();
 	}
 
-	// Idempotent: callers that should never re-add a favorite (e.g. the per-item
-	// delete button on suggestions) must use this rather than `_toggle`.
-	private _remove(url: string): void {
-		if (!this._urls.has(url)) {
-			return;
-		}
-		this._urls.delete(url);
+	private _persist(): void {
 		this._storageService.store(
 			BrowserFavoritesFeature.STORAGE_KEY,
 			JSON.stringify([...this._urls]),
 			StorageScope.WORKSPACE,
 			StorageTarget.USER,
 		);
-		this._refresh();
-		this._onDidChangeState.fire();
 	}
 }
 

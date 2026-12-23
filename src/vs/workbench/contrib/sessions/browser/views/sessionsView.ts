@@ -5,6 +5,7 @@
 
 import '../media/sessionsViewPane.css';
 import * as DOM from '../../../../../base/browser/dom.js';
+import { observeAllWorkspaceHistory } from '../../../chat/common/chatViewSessionsListService.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { onUnexpectedError } from '../../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
@@ -560,6 +561,7 @@ export class SessionsView extends ViewPane {
 	private inProfileTransition = false;
 	private readonly quickChatsInTimeGrouping: boolean;
 	private readonly scoped: IObservable<boolean> | undefined;
+	private readonly allHistory: IObservable<boolean>;
 	private readonly windowScope: SessionsWindowScopeController;
 	private readonly windowChats: SessionsWindowChats;
 
@@ -599,7 +601,9 @@ export class SessionsView extends ViewPane {
 		super(options.headerInTitle ? { ...options, titleMenuId: Menus.SidebarSessionsHeader } : options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 		this.headerInTitle = !!options.headerInTitle;
 		this.hideNavigation = options.showNavigation === false;
-		this.scoped = options.scoped;
+		this.allHistory = observeAllWorkspaceHistory(configurationService);
+		const scoped = options.scoped;
+		this.scoped = scoped && derived(this, reader => !this.allHistory.read(reader) && scoped.read(reader));
 		this.windowScope = this._register(instantiationService.createInstance(SessionsWindowScopeController));
 		this.windowChats = this._register(instantiationService.createInstance(SessionsWindowChats));
 		this._mainWindowHost = getMainWindowHost(sessionHostService);
@@ -805,7 +809,7 @@ export class SessionsView extends ViewPane {
 			canOpenSession: session => this.sessionsService.canOpenSession(session),
 			offersWorktreeFilter: this.offersWorktreeFilter,
 			// A window about its own folders shows no chats without a workspace while it has a folder, outside Agents mode
-			listsQuickChats: derived(reader => scopePickFixed.read(reader) || listsQuickChats.read(reader)),
+			listsQuickChats: derived(reader => this.allHistory.read(reader) || scopePickFixed.read(reader) || listsQuickChats.read(reader)),
 			onChatOpen: (session, chat, preserveFocus, sideBySide) => {
 				const onOpened = () => {
 					if (isWeb && isPhoneLayout(this.layoutService)) {

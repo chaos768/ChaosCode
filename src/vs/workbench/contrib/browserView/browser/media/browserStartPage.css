@@ -1,0 +1,389 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.browser-root .browser-welcome-container.browser-start-page-container {
+	position: absolute;
+	inset: 0;
+	background: var(--vscode-editor-background);
+	container-type: inline-size;
+	display: flex;
+	align-items: stretch;
+	justify-content: center;
+	overflow: auto;
+	padding: 32px 24px;
+	box-sizing: border-box;
+}
+
+.browser-start-page {
+	display: flex;
+	flex-direction: column;
+	width: min(680px, 100%);
+	margin: auto 0;
+}
+
+.browser-start-page-header {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 24px;
+}
+
+.browser-start-page-logo {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 48px;
+	height: 48px;
+	margin-bottom: 4px;
+	border-radius: var(--vscode-cornerRadius-circle);
+	background-color: var(--vscode-button-secondaryBackground);
+	color: var(--vscode-foreground);
+
+	.codicon {
+		font-size: 26px;
+	}
+}
+
+.browser-start-page-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+	color: var(--vscode-foreground);
+}
+
+.browser-start-page-subtitle {
+	margin: 0;
+	font-size: 12px;
+	text-align: center;
+	color: var(--vscode-descriptionForeground);
+}
+
+.browser-start-page-search {
+	display: flex;
+	align-items: center;
+	height: 40px;
+	box-sizing: border-box;
+	background-color: var(--vscode-input-background);
+	border: 1px solid var(--vscode-input-border, transparent);
+	border-radius: var(--vscode-cornerRadius-medium);
+	transition: border-color 100ms ease;
+
+	&:focus-within {
+		border-color: var(--vscode-focusBorder);
+	}
+}
+
+.browser-start-page-engine {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 100%;
+	padding: 0 8px 0 12px;
+	flex-shrink: 0;
+	white-space: nowrap;
+	border: none;
+	border-radius: var(--vscode-cornerRadius-medium) 0 0 var(--vscode-cornerRadius-medium);
+	background: transparent;
+	color: var(--vscode-foreground);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+
+	.codicon {
+		font-size: 14px;
+	}
+
+	.browser-start-page-engine-chevron {
+		color: var(--vscode-descriptionForeground);
+	}
+
+	&:hover {
+		background-color: var(--vscode-toolbar-hoverBackground);
+	}
+
+	&:focus-visible {
+		outline: 1px solid var(--vscode-focusBorder);
+		outline-offset: -1px;
+	}
+}
+
+.browser-start-page-search-input {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	padding: 0 8px;
+	box-sizing: border-box;
+	border: none;
+	outline: none;
+	background: transparent;
+	color: var(--vscode-input-foreground);
+	font-family: inherit;
+	font-size: 13px;
+
+	&::placeholder {
+		color: var(--vscode-input-placeholderForeground);
+	}
+}
+
+.browser-start-page-search-submit {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	margin-right: 6px;
+	padding: 0;
+	flex-shrink: 0;
+	border: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	background-color: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+	cursor: pointer;
+
+	.codicon {
+		font-size: 14px;
+	}
+
+	&:hover {
+		background-color: var(--vscode-button-hoverBackground);
+	}
+
+	&:focus-visible {
+		outline: 1px solid var(--vscode-focusBorder);
+		outline-offset: 1px;
+	}
+}
+
+.browser-start-page-favorites {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin-top: 28px;
+}
+
+.browser-start-page-favorites-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.browser-start-page-favorites-title {
+	margin: 0;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--vscode-descriptionForeground);
+}
+
+.browser-start-page-add-favorite {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 6px;
+	border: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+
+	.codicon {
+		font-size: 14px;
+	}
+
+	&:hover {
+		color: var(--vscode-foreground);
+		background-color: var(--vscode-toolbar-hoverBackground);
+	}
+
+	&:focus-visible {
+		outline: 1px solid var(--vscode-focusBorder);
+		outline-offset: -1px;
+	}
+}
+
+.browser-start-page-favorites-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(112px, 100%), 1fr));
+	gap: 8px;
+}
+
+.browser-start-page-favorite {
+	position: relative;
+	border-radius: var(--vscode-cornerRadius-medium);
+	background-color: var(--vscode-button-secondaryBackground);
+	transition: background-color 100ms ease;
+
+	&:hover {
+		background-color: var(--vscode-button-secondaryHoverBackground);
+	}
+
+	&:hover .browser-start-page-favorite-edit,
+	&:focus-within .browser-start-page-favorite-edit,
+	&:hover .browser-start-page-favorite-remove,
+	&:focus-within .browser-start-page-favorite-remove {
+		opacity: 1;
+	}
+}
+
+.browser-start-page-favorite-open {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	padding: 14px 8px 12px;
+	box-sizing: border-box;
+	border: none;
+	border-radius: inherit;
+	background: transparent;
+	color: var(--vscode-foreground);
+	font: inherit;
+	cursor: pointer;
+
+	&:focus-visible {
+		outline: 1px solid var(--vscode-focusBorder);
+		outline-offset: -1px;
+	}
+}
+
+.browser-start-page-favorite-avatar {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	flex-shrink: 0;
+	border-radius: var(--vscode-cornerRadius-medium);
+	background-color: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+	font-size: 16px;
+	font-weight: 600;
+	user-select: none;
+}
+
+.browser-start-page-favorite-avatar:has(img) {
+	font-size: 0;
+	background: transparent;
+}
+
+.browser-start-page-favorite-avatar img {
+	width: 28px;
+	height: 28px;
+	object-fit: contain;
+}
+
+.browser-start-page-favorite-label {
+	width: 100%;
+	font-size: 12px;
+	font-weight: 500;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.browser-start-page-favorite-detail {
+	width: 100%;
+	margin-top: -2px;
+	font-size: 10px;
+	text-align: center;
+	color: var(--vscode-descriptionForeground);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.browser-start-page-favorite-edit {
+	left: 4px;
+}
+
+.browser-start-page-favorite-remove {
+	right: 4px;
+}
+
+.browser-start-page-favorite-edit,
+.browser-start-page-favorite-remove {
+	position: absolute;
+	top: 4px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: transparent;
+	color: var(--vscode-foreground);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 100ms ease;
+
+	.codicon {
+		font-size: 12px;
+	}
+
+	&:hover {
+		background-color: var(--vscode-toolbar-hoverBackground);
+	}
+
+	&:focus-visible {
+		outline: 1px solid var(--vscode-focusBorder);
+		outline-offset: -1px;
+		opacity: 1;
+	}
+}
+
+.browser-start-page-favorites-empty {
+	padding: 20px 16px;
+	border: 1px dashed var(--vscode-editorWidget-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	line-height: 1.5;
+	text-align: center;
+}
+
+@container (max-width: 340px) {
+	.browser-start-page-engine-label {
+		display: none;
+	}
+
+	.browser-start-page-favorites-header {
+		flex-wrap: wrap;
+	}
+}
+
+.browser-root .browser-page-loading:not([hidden]) {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	background: var(--vscode-editor-background);
+	pointer-events: none;
+}
+
+.browser-root .browser-page-loading:not([hidden])::before {
+	content: '';
+	width: 30px;
+	aspect-ratio: 1;
+	border: 3px solid color-mix(in srgb, var(--vscode-foreground) 18%, transparent);
+	border-top-color: var(--vscode-progressBar-background);
+	border-radius: 50%;
+	animation: browser-page-loading-spin 800ms linear infinite;
+}
+
+@keyframes browser-page-loading-spin {
+	to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.browser-root .browser-page-loading:not([hidden])::before {
+		animation: none;
+	}
+}

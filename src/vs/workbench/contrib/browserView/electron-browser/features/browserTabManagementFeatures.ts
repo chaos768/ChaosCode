@@ -50,7 +50,6 @@ import { disposableTimeout } from '../../../../../base/common/async.js';
 import { MarkdownString } from '../../../../../base/common/htmlContent.js';
 import { IsSessionsWindowContext, ResourceContextKey, EditorTitleContextEditorIdContext, MultipleEditorsSelectedInGroupContext } from '../../../../common/contextkeys.js';
 import { matchesSomeScheme, Schemas } from '../../../../../base/common/network.js';
-import { BrowserNavigationFeatures } from './browserNavigationFeatures.js';
 import { IEditorOptions, ViewColumn } from '../../../../../platform/editor/common/editor.js';
 import { IExternalUriOpenContext } from '../../../../../platform/opener/common/opener.js';
 
@@ -127,7 +126,7 @@ class BrowserTabQuickPick extends Disposable {
 					resource: BrowserViewUri.forId(generateUuid()),
 				}, await this._browserViewService.getPreferredGroup());
 				if (editorPane instanceof BrowserEditor) {
-					editorPane.getContribution(BrowserNavigationFeatures)?.openUrlPicker();
+					editorPane.focus();
 				}
 			} else {
 				await this._editorService.openEditor(selected.editor, await this._browserViewService.getPreferredGroup(selected.groupId));
@@ -287,6 +286,19 @@ class OpenIntegratedBrowserAction extends Action2 {
 			category: BrowserActionCategory,
 			icon: Codicon.globe,
 			f1: true,
+			menu: {
+				id: MenuId.TitleBar,
+				group: 'navigation',
+				order: 10,
+				when: ContextKeyExpr.and(
+					ContextKeyExpr.equals('config.workbench.browser.showInTitleBar', false).negate(),
+					ContextKeyExpr.or(
+						CONTEXT_BROWSER_EDITOR_OPEN,
+						// This is a hack to work around `true` just testing for truthiness of the key. It works since `1 == true` in JS.
+						ContextKeyExpr.equals('config.workbench.browser.showInTitleBar', 1)
+					)
+				),
+			}
 		});
 	}
 
@@ -345,7 +357,7 @@ class OpenIntegratedBrowserAction extends Action2 {
 			editorPane.group.lock(true);
 		}
 		if (!options.url && editorPane instanceof BrowserEditor) {
-			editorPane.getContribution(BrowserNavigationFeatures)?.openUrlPicker();
+			editorPane.focus();
 		}
 	}
 }
@@ -449,7 +461,7 @@ class NewTabAction extends Action2 {
 
 		const editorPane = await editorService.openEditor({ resource }, await browserViewService.getPreferredGroup());
 		if (editorPane instanceof BrowserEditor) {
-			editorPane.getContribution(BrowserNavigationFeatures)?.openUrlPicker();
+			editorPane.focus();
 		}
 	}
 }
@@ -543,19 +555,6 @@ class OpenOrListBrowsersAction extends Action2 {
 			keybinding: {
 				weight: KeybindingWeight.WorkbenchContrib,
 				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.Slash,
-			},
-			menu: {
-				id: MenuId.TitleBar,
-				group: 'navigation',
-				order: 10,
-				when: ContextKeyExpr.and(
-					ContextKeyExpr.equals('config.workbench.browser.showInTitleBar', false).negate(),
-					ContextKeyExpr.or(
-						CONTEXT_BROWSER_EDITOR_OPEN,
-						// This is a hack to work around `true` just testing for truthiness of the key. It works since `1 == true` in JS.
-						ContextKeyExpr.equals('config.workbench.browser.showInTitleBar', 1)
-					)
-				),
 			}
 		});
 	}
@@ -588,8 +587,7 @@ MenuRegistry.appendMenuItem(MenuId.MenubarViewMenu, {
 // Register as "Close All Browser Tabs" action in editor title menu to align with the regular "Close All" action
 MenuRegistry.appendMenuItem(MenuId.EditorTitleContext, { command: { id: BrowserViewCommandId.CloseAllInGroup, title: localize('browser.closeAllInGroupShort', "Close All Browser Tabs") }, group: '1_close', order: 55, when: BROWSER_EDITOR_ACTIVE });
 
-// Agents window: surface New Tab as a primary editor title toolbar icon so the
-// browser editor title bar isn't left showing only the overflow (...) menu.
+// Keep New Tab beside the editor tabs in both window types.
 MenuRegistry.appendMenuItem(MenuId.EditorTitle, {
 	command: {
 		id: BrowserViewCommandId.NewTab,
@@ -598,7 +596,7 @@ MenuRegistry.appendMenuItem(MenuId.EditorTitle, {
 	},
 	group: 'navigation',
 	order: 1,
-	when: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, IsSessionsWindowContext)
+	when: BROWSER_EDITOR_ACTIVE
 });
 
 registerAction2(QuickOpenBrowserAction);
@@ -619,7 +617,7 @@ registerAction2(class OpenIntegratedBrowserFromNewTabButtonAction extends NewTab
 
 		const editorPane = await editorService.openEditor({ resource: BrowserViewUri.forId(generateUuid()), options }, group);
 		if (editorPane instanceof BrowserEditor) {
-			editorPane.getContribution(BrowserNavigationFeatures)?.openUrlPicker();
+			editorPane.focus();
 		}
 		return editorPane;
 	}

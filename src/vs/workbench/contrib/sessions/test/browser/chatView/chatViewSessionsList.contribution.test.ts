@@ -566,6 +566,21 @@ suite('ChatViewSessionsGate', () => {
 		assert.deepStrictEqual(values, [false, true, false]);
 	});
 
+	test('changes workspace history scope live without switching chat providers', async () => {
+		const config = new TestConfigurationService();
+		const key = ChatConfiguration.AgentHistoryScope;
+		const services = [undefined, 'wsl+Ubuntu'].map(remoteAuthority => new ChatViewSessionsListService(config,
+			upcastPartial<IWorkbenchEnvironmentService>({ isSessionsWindow: false, remoteAuthority }), new NullAgentsModeService()));
+		for (const scope of ['workspace', 'all', 'workspace', 'invalid']) {
+			await config.setUserConfiguration(key, scope);
+			config.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: setting => setting === key, affectedKeys: new Set([key]), source: ConfigurationTarget.USER }));
+			for (const service of services) {
+				assert.strictEqual(service.listsAllSessions.get(), scope === 'all');
+				assert.strictEqual(service.enabled.get(), false);
+			}
+		}
+	});
+
 	test('lists every session from the providers wherever the Sessions list replaces the Chat view\'s list, but not in a remote window, whose Chat view keeps its own', () => {
 		const listsAll = (enabled: boolean, remoteAuthority?: string) => new ChatViewSessionsListService(new TestConfigurationService({ [ChatConfiguration.ChatViewSessionsListEnabled]: enabled }), upcastPartial<IWorkbenchEnvironmentService>({ isSessionsWindow: false, remoteAuthority }), new NullAgentsModeService()).listsAllSessions.get();
 

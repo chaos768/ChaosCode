@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { observeAllWorkspaceHistory } from '../../../chat/common/chatViewSessionsListService.js';
 import { Event } from '../../../../../base/common/event.js';
 import { Disposable, MutableDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { autorun, derived, IObservable, IReader, observableSignal, observableSignalFromEvent, observableValue } from '../../../../../base/common/observable.js';
@@ -87,7 +88,8 @@ export class SessionsWindowScopeController extends Disposable {
 			windowChanged.read(reader);
 			return agentsModeService.isActive && agentsModeService.windowFolders.length > 0;
 		});
-		this.scopePickFixed = derived(this, reader => inFolderAgentsMode.read(reader) && aiAvailable.read(reader));
+		const allHistory = observeAllWorkspaceHistory(configurationService);
+		this.scopePickFixed = derived(this, reader => !allHistory.read(reader) && inFolderAgentsMode.read(reader) && aiAvailable.read(reader));
 		storageService.remove(SessionsWindowScopeController.LEGACY_SHOW_ALL_WORKSPACES_STORAGE_KEY, StorageScope.WORKSPACE);
 		this.windowWorkspaces = derived(this, reader => {
 			if (!this.scopePickFixed.read(reader)) {

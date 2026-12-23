@@ -138,6 +138,7 @@ export enum ChatConfiguration {
 	TodosShowWidget = 'chat.tools.todos.showWidget',
 	NotifyWindowOnConfirmation = 'chat.notifyWindowOnConfirmation',
 	NotifyWindowOnResponseReceived = 'chat.notifyWindowOnResponseReceived',
+	AgentHistoryScope = 'chat.viewSessions.historyScope',
 	ChatViewSessionsEnabled = 'chat.viewSessions.enabled',
 	SessionSyncEnabled = 'chat.sessionSync.enabled',
 	SessionSyncExcludeRepositories = 'chat.sessionSync.excludeRepositories',

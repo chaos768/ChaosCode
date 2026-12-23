@@ -20,6 +20,22 @@ import { IEditorService } from '../../../../../services/editor/common/editorServ
 import { workbenchInstantiationService } from '../../../../../test/browser/workbenchTestServices.js';
 import '../../../electron-browser/features/browserTabManagementFeatures.js';
 
+suite('Browser tab buttons', () => {
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('title bar opens directly and the editor plus is browser-only', () => {
+		const commands = MenuRegistry.getMenuItems(MenuId.TitleBar).filter(isIMenuItem).map(item => item.command.id);
+		assert.ok(commands.includes(BrowserViewCommandId.Open));
+		assert.ok(!commands.includes(BrowserViewCommandId.OpenOrList));
+		const plus = MenuRegistry.getMenuItems(MenuId.EditorTitle).find(item => isIMenuItem(item) && item.command.id === BrowserViewCommandId.NewTab);
+		assert.ok(plus?.when);
+		const context = new Context(1, null);
+		assert.strictEqual(plus.when.evaluate(context), false);
+		context.setValue('activeEditor', BrowserEditorInput.EDITOR_ID);
+		assert.strictEqual(plus.when.evaluate(context), true);
+	});
+});
+
 suite('Browser Duplicate Tab', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 

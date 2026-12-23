@@ -3,14 +3,21 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { constObservable, IObservable } from '../../../../base/common/observable.js';
+import { constObservable, derived, IObservable } from '../../../../base/common/observable.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
+import { observableConfigValue } from '../../../../platform/observable/common/platformObservableUtils.js';
 import { IAgentsModeService } from '../../../services/agentsMode/common/agentsMode.js';
 import { IWorkbenchEnvironmentService } from '../../../services/environment/common/environmentService.js';
 import { observeOnInAgentsMode } from './agentsModeSettings.js';
 import { ChatConfiguration } from './constants.js';
+
+/** Only an explicit user opt-in broadens history. The session's working directory stays unchanged. */
+export function observeAllWorkspaceHistory(configurationService: IConfigurationService): IObservable<boolean> {
+	const scope = observableConfigValue<string>(ChatConfiguration.AgentHistoryScope, 'workspace', configurationService);
+	return derived(reader => scope.read(reader) === 'all');
+}
 
 export const IChatViewSessionsListService = createDecorator<IChatViewSessionsListService>('chatViewSessionsListService');
 
@@ -32,11 +39,7 @@ export interface IChatViewSessionsListService {
 	 */
 	readonly surfacesAllLocalAgentHostAgents: IObservable<boolean>;
 
-	/**
-	 * Whether the window's session providers list every session and the Sessions list narrows them to the window's scope: while
-	 * the Sessions list replaces the Chat view's list, whether or not its workspaces filter is on. Otherwise providers keep listing
-	 * only the sessions of the window's folders, as they do in a remote window, whose Chat view keeps its own list.
-	 */
+	/** List every session for global history or when the local Sessions view applies its own filter. */
 	readonly listsAllSessions: IObservable<boolean>;
 }
 
@@ -57,8 +60,8 @@ export class ChatViewSessionsListService implements IChatViewSessionsListService
 		this.surfacesAllLocalAgentHostAgents = environmentService.isSessionsWindow
 			? constObservable(true)
 			: environmentService.remoteAuthority ? constObservable(false) : this.enabled;
-		// Not in remote windows, where the Chat view keeps its own list, which relies on the providers' filtering
-		this.listsAllSessions = environmentService.remoteAuthority ? constObservable(false) : this.enabled;
+		const allHistory = observeAllWorkspaceHistory(configurationService);
+		this.listsAllSessions = derived(reader => allHistory.read(reader) || (!environmentService.remoteAuthority && this.enabled.read(reader)));
 	}
 }
 

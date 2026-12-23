@@ -108,6 +108,19 @@ suite('SessionsWindowScopeController', () => {
 		return { get controller() { return controller; }, get openedFilters() { return openedFilters; }, createController, workspace, configuration, filters, sentiment, setAgentsMode, openView, showFirstFolder, scopeWrites, storage };
 	}
 
+	test('global history releases the fixed project filter and switching back restores it', async () => {
+		const window = createScope({ kind: 'folder', windowFolders: [URI.file('/work/app')] });
+		window.setAgentsMode(true);
+		const filters = window.openView();
+		const key = ChatConfiguration.AgentHistoryScope;
+		for (const scope of ['all', 'workspace']) {
+			await window.configuration.setUserConfiguration(key, scope);
+			window.configuration.onDidChangeConfigurationEmitter.fire({ affectsConfiguration: section => section === key, affectedKeys: new Set([key]), change: { keys: [key], overrides: [] }, source: ConfigurationTarget.USER });
+			assert.strictEqual(window.controller.scopePickFixed.get(), scope === 'workspace');
+			assert.deepStrictEqual(filters.inboxScope.workspace, scope === 'all' ? undefined : SessionsListFilters.toLocalInboxWorkspace(URI.file('/work/app')));
+		}
+	});
+
 	test('a Sessions view opened after a folder window entered Agents mode starts on the window folder, not the stored pick', () => {
 		const window = createScope({ kind: 'folder', windowFolders: [URI.file('/work/app')] });
 		window.filters().pickInboxWorkspace(SessionsListFilters.toLocalInboxWorkspace(URI.file('/work/other')));
