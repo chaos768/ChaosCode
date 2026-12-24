@@ -140,6 +140,7 @@ export enum ChatConfiguration {
 	NotifyWindowOnConfirmation = 'chat.notifyWindowOnConfirmation',
 	NotifyWindowOnResponseReceived = 'chat.notifyWindowOnResponseReceived',
 	AgentHistoryScope = 'chat.viewSessions.historyScope',
+	SessionsHistoryScope = 'chat.Sessions.historyScope',
 	ChatViewSessionsEnabled = 'chat.viewSessions.enabled',
 	SessionSyncEnabled = 'chat.sessionSync.enabled',
 	SessionSyncExcludeRepositories = 'chat.sessionSync.excludeRepositories',

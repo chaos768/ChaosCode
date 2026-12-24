@@ -30,6 +30,7 @@ import { Mutable } from '../../../../../../base/common/types.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { basename } from '../../../../../../base/common/path.js';
 import { IFileService } from '../../../../../../platform/files/common/files.js';
+import { IPathService } from '../../../../../../platform/path/common/pathService.js';
 import { generateUuid, isUUID } from '../../../../../../base/common/uuid.js';
 import { getOlderHostSubagentChatUri } from '../../../../../../platform/agentHost/browser/agentHostOlderHostCompatibility.js';
 import { AccessibilitySignal, IAccessibilitySignalService } from '../../../../../../platform/accessibilitySignal/browser/accessibilitySignalService.js';
@@ -56,6 +57,8 @@ import { getPendingSteeringMessages } from '../../../../../../platform/agentHost
 import { isCopilotAgentHostProvider, isCopilotAgentHostSessionType } from '../../../../../../platform/agentHost/common/agentHostSessionType.js';
 import { isCustomizationEnabled } from '../../../../../../platform/agentHost/common/customizationEnablement.js';
 import { findDeepestContainingWorkingDirectory } from '../../../../../../platform/agentHost/common/agentHostWorkingDirectories.js';
+import { workspacelessScratchDir } from '../../../../../../platform/agentHost/common/workspacelessScratchDir.js';
+import { isGlobalHistoryStorageEnabled } from '../../../common/chatViewSessionsListService.js';
 import { AgentHostElementAttachmentDisplayKind, getElementAttachmentCorrelationId, toElementAttachmentMeta } from '../../../../../../platform/agentHost/common/meta/agentElementAttachments.js';
 import { toAttachmentSourceUriMeta } from '../../../../../../platform/agentHost/common/meta/agentSnapshotAttachmentMeta.js';
 import { AgentFeedbackAttachmentDisplayKind, AgentFeedbackAttachmentMetadataKey } from '../../../../../../platform/agentHost/common/meta/agentFeedbackAttachments.js';
@@ -1662,6 +1665,7 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 		@IWorkspaceContextService private readonly _workspaceContextService: IWorkspaceContextService,
 		@IFileService private readonly _fileService: IFileService,
 		@IWorkbenchEnvironmentService private readonly _environmentService: IWorkbenchEnvironmentService,
+		@IPathService private readonly _pathService: IPathService,
 		@IInstantiationService private readonly _instantiationService: IInstantiationService,
 		@ITerminalChatService private readonly _terminalChatService: ITerminalChatService,
 		@IAgentHostTerminalService private readonly _agentHostTerminalService: IAgentHostTerminalService,
@@ -4137,7 +4141,7 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 		}
 		// Synchronous, so the turn dispatched next observes the current script.
 		this._shellInitSynchronizer.reconcile(session);
-		await this._recoverMissingWorkingDirectory(session, cancellationToken);
+		await this._recoverMissingWorkingDirectory(session, cancellationToken, this._getChatURIOrDefault(request.sessionResource, session));
 		if (this._isInvocationAbandoned(cancellationToken)) {
 			return;
 		}
@@ -8682,16 +8686,155 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 	}
 
 	/**
-	 * When the session's primary working directory no longer exists — for example
-	 * after the user moved the project to another location — replaces it with a
-	 * trusted folder of the current window's workspace, so the host can resume the
-	 * session in the moved project. The host accepts the replacement only for
-	 * providers that advertise `primaryReplacement`, when the old folder is gone
-	 * and the new one exists.
+	 * When the working directory a chat will resume in no longer exists — for example
+	 * after the user moved or removed the project — replaces it with a trusted folder
+	 * of the current window's workspace, so the host can resume the session. The host
+	 * accepts the replacement only for providers that advertise `primaryReplacement`,
+	 * when the old folder is gone and the new one exists.
+	 *
+	 * With global history storage there may be no window folder at all (an empty or
+	 * Agents window showing sessions from every workspace). In that case a stable
+	 * per-session scratch folder is created, so the session can still be opened and
+	 * continued after its original workspace is gone.
 	 */
-	private async _recoverMissingWorkingDirectory(session: URI, token: CancellationToken): Promise<void> {
+	private async _recoverMissingWorkingDirectory(session: URI, token: CancellationToken, chatUri?: string): Promise<void> {
 		const sessionKey = session.toString();
 		const rawState = this._getRawSessionState(sessionKey);
+		if (!rawState) {
+			return;
+		}
+		if (!isGlobalHistoryStorageEnabled(this._configurationService)) {
+			// Per-workspace history keeps the original behavior: only the session's
+			// primary directory is recovered, and only within the current workspace.
+			await this._recoverMissingPrimaryWorkingDirectory(sessionKey, rawState, token);
+			return;
+		}
+		const sessionDirectories = rawState.workingDirectories ?? [];
+		if (sessionDirectories.length === 0) {
+			return;
+		}
+		const protocolVersion = this._config.connection.initializeResult.get()?.protocolVersion;
+		if (!hasPrimaryReplacementWorkingDirectory(this._getRootState(), this._config.provider)
+			|| !protocolVersion
+			|| compareProtocolVersions(protocolVersion, ACTION_INTRODUCED_IN[ActionType.SessionWorkingDirectoryReplaced]) < 0) {
+			return;
+		}
+		const resourceUris = this._config.connection.resourceUris;
+		const findSessionDirectory = (directory: string | undefined): URI | undefined => {
+			if (!directory) {
+				return undefined;
+			}
+			let uri: URI;
+			try {
+				uri = URI.parse(directory);
+			} catch {
+				return undefined;
+			}
+			const match = sessionDirectories.find(candidate => extUriBiasedIgnorePathCase.isEqual(URI.parse(candidate), uri));
+			return match ? URI.parse(match) : undefined;
+		};
+		// The host resolves the first effective directory of the chat being sent,
+		// which may be pinned on the chat rather than equal to the session's primary.
+		const chatState = chatUri === rawState.defaultChat?.toString()
+			? this._getDefaultChatState(sessionKey)
+			: chatUri ? this._getAdditionalChatState(chatUri) : undefined;
+		const chatDirectories = chatState?.workingDirectories
+			?? rawState.chats.find(chat => chat.resource === chatUri)?.workingDirectories
+			?? sessionDirectories;
+		const targets = new Map<string, URI>();
+		const addTarget = (directory: string | undefined) => {
+			const target = findSessionDirectory(directory);
+			if (target?.scheme === Schemas.file) {
+				targets.set(target.toString(), target);
+			}
+		};
+		addTarget(chatDirectories[0]);
+		addTarget(sessionDirectories[0]);
+
+		const missing: URI[] = [];
+		for (const target of targets.values()) {
+			const clientTarget = resourceUris.fromAgentHost(target);
+			let exists: boolean;
+			try {
+				exists = await this._fileService.exists(clientTarget);
+			} catch (error) {
+				this._logService.warn(`[AgentHost] Failed to check working directory ${clientTarget.toString()}`, error);
+				continue;
+			}
+			if (!exists) {
+				missing.push(target);
+			}
+			if (token.isCancellationRequested || this._isInvocationAbandoned(token)) {
+				return;
+			}
+		}
+		if (missing.length === 0) {
+			return;
+		}
+		// In Agents mode the workspace folders shown follow the opened session, which may still point at the old location;
+		// the window's own folders are the ones the user moved the project to.
+		const folders = this._agentsModeService.isActive
+			? this._agentsModeService.windowFolders
+			: this._workspaceContextService.getWorkspace().folders.map(folder => folder.uri);
+		const candidates: URI[] = [];
+		for (const folder of folders) {
+			const hostFolder = resourceUris.toAgentHost(folder);
+			if (hostFolder.scheme !== Schemas.file
+				|| !await this._fileService.exists(folder)) {
+				continue;
+			}
+			const { trusted } = await this._workspaceTrustManagementService.getUriTrustInfo(folder);
+			if (trusted && !candidates.some(candidate => extUriBiasedIgnorePathCase.isEqual(candidate, hostFolder))) {
+				candidates.push(hostFolder);
+			}
+		}
+		if (candidates.length === 0 && isGlobalHistoryStorageEnabled(this._configurationService)) {
+			const scratch = await this._ensureGlobalHistoryScratchDirectory(sessionKey);
+			if (scratch) {
+				candidates.push(scratch);
+			}
+		}
+		if (candidates.length === 0) {
+			this._logService.warn(`[AgentHost] Working directory ${missing[0].toString()} of session ${sessionKey} is missing, and no trusted workspace folder is available to replace it.`);
+			return;
+		}
+		const primaryName = basename(missing[0].path).toLowerCase();
+		const preferred = candidates.find(candidate => basename(candidate.path).toLowerCase() === primaryName) ?? candidates[0];
+		for (const target of missing) {
+			const ordered = [preferred, ...candidates.filter(value => !extUriBiasedIgnorePathCase.isEqual(value, preferred))];
+			let replaced = false;
+			for (const candidate of ordered) {
+				if (extUriBiasedIgnorePathCase.isEqual(target, candidate)) {
+					continue;
+				}
+				try {
+					const acknowledgement = await this._config.connection.dispatchConfirmed(sessionKey, this._ensureSessionSubscription(sessionKey), {
+						type: ActionType.SessionWorkingDirectoryReplaced,
+						directory: target.toString(),
+						replacement: candidate.toString(),
+					}, token);
+					if (acknowledgement.rejectionReason) {
+						this._logService.warn(`[AgentHost] Replacing missing working directory ${target.toString()} with ${candidate.toString()} was rejected: ${acknowledgement.rejectionReason}`);
+						continue;
+					}
+					this._logService.info(`[AgentHost] Replaced missing working directory ${target.toString()} of session ${sessionKey} with ${candidate.toString()}`);
+					replaced = true;
+					break;
+				} catch (error) {
+					if (isCancellationError(error)) {
+						throw error;
+					}
+					this._logService.error(`[AgentHost] Failed to replace missing working directory ${target.toString()} of session ${sessionKey}`, error);
+				}
+			}
+			if (!replaced) {
+				this._logService.warn(`[AgentHost] Could not replace missing working directory ${target.toString()} of session ${sessionKey}.`);
+			}
+		}
+	}
+
+	/** Original workspace-scoped recovery, preserved for per-workspace history storage. */
+	private async _recoverMissingPrimaryWorkingDirectory(sessionKey: string, rawState: { readonly workingDirectories?: readonly string[] } | undefined, token: CancellationToken): Promise<void> {
 		const primaryHost = rawState?.workingDirectories?.[0];
 		if (!rawState || !primaryHost) {
 			return;
@@ -8759,6 +8902,32 @@ export class AgentHostSessionHandler extends Disposable implements IChatSessionC
 				throw error;
 			}
 			this._logService.error(`[AgentHost] Failed to replace missing working directory ${primaryUri.toString()} of session ${sessionKey}`, error);
+		}
+	}
+
+	/** Creates the stable per-session scratch folder used when global history has no workspace folder to fall back to. */
+	private async _ensureGlobalHistoryScratchDirectory(sessionKey: string): Promise<URI | undefined> {
+		if (this._config.connectionAuthority !== LOCAL_AGENT_HOST_AUTHORITY) {
+			return undefined;
+		}
+		const userHome = this._pathService.userHome({ preferLocal: true });
+		if (userHome.scheme !== Schemas.file) {
+			return undefined;
+		}
+		const sessionId = AgentSession.id(sessionKey);
+		if (!sessionId) {
+			return undefined;
+		}
+		try {
+			const scratch = workspacelessScratchDir(userHome, sessionId);
+			if (!await this._fileService.exists(scratch)) {
+				await this._fileService.createFolder(scratch);
+			}
+			const hostScratch = this._config.connection.resourceUris.toAgentHost(scratch);
+			return hostScratch.scheme === Schemas.file ? hostScratch : undefined;
+		} catch (error) {
+			this._logService.warn(`[AgentHost] Failed to create a fallback working directory for session ${sessionKey}`, error);
+			return undefined;
 		}
 	}
 

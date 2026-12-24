@@ -9,7 +9,7 @@ import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { IEnvironmentService } from '../../../../../../platform/environment/common/environment.js';
-import { IFileDeleteOptions, IFileService } from '../../../../../../platform/files/common/files.js';
+import { IFileDeleteOptions, IFileService, IFileStat, IFileStatWithMetadata, IResolveFileOptions, IResolveMetadataFileOptions } from '../../../../../../platform/files/common/files.js';
 import { ServiceCollection } from '../../../../../../platform/instantiation/common/serviceCollection.js';
 import { TestInstantiationService } from '../../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { ILogService, NullLogService } from '../../../../../../platform/log/common/log.js';
@@ -24,11 +24,12 @@ import { ILifecycleService } from '../../../../../services/lifecycle/common/life
 import { IAgentsModeService, NullAgentsModeService } from '../../../../../services/agentsMode/common/agentsMode.js';
 import { IDidEnterWorkspaceEvent, IWorkspaceEditingService } from '../../../../../services/workspaces/common/workspaceEditing.js';
 import { InMemoryTestFileService, TestContextService, TestLifecycleService, TestStorageService } from '../../../../../test/common/workbenchTestServices.js';
+import { ChatConfiguration } from '../../../common/constants.js';
 import { ChatModel, ISerializableChatData3 } from '../../../common/model/chatModel.js';
 import { ChatSessionStore, IChatTransfer } from '../../../common/model/chatSessionStore.js';
 import { LocalChatSessionUri } from '../../../common/model/chatUri.js';
 import { MockChatModel } from './mockChatModel.js';
-import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
+import { ConfigurationTarget, IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
 
 function createMockChatModel(sessionResource: URI, options?: { customTitle?: string }): ChatModel {
@@ -63,27 +64,64 @@ class MockWorkspaceEditingService extends Disposable implements Partial<IWorkspa
 
 class TestChatSessionFileService extends InMemoryTestFileService {
 	readonly deleteOperations: URI[] = [];
+	readonly copyOperations: Array<{ source: URI; target: URI }> = [];
+	private readonly directories = new Map<string, IFileStat>();
+
+	setDirectory(resource: URI, children: URI[]): void {
+		this.directories.set(resource.toString(), {
+			resource,
+			name: resource.path.split('/').pop() ?? '',
+			isFile: false,
+			isDirectory: true,
+			isSymbolicLink: false,
+			children: children.map(child => ({
+				resource: child,
+				name: child.path.split('/').pop() ?? '',
+				isFile: true,
+				isDirectory: false,
+				isSymbolicLink: false,
+				children: undefined,
+			})),
+		});
+	}
+
+	override resolve(resource: URI, options: IResolveMetadataFileOptions): Promise<IFileStatWithMetadata>;
+	override resolve(resource: URI, options?: IResolveFileOptions): Promise<IFileStat>;
+	override async resolve(resource: URI, options?: IResolveFileOptions): Promise<IFileStat> {
+		return this.directories.get(resource.toString()) ?? super.resolve(resource, options);
+	}
 
 	override async del(resource: URI, options?: IFileDeleteOptions): Promise<void> {
 		this.deleteOperations.push(resource);
 		await super.del(resource, options);
 	}
+
+	override async copy(source: URI, target: URI, overwrite?: boolean) {
+		this.copyOperations.push({ source, target });
+		return super.copy(source, target, overwrite);
+	}
 }
 
 const chatIndexStorageKey = 'chat.ChatSessionStore.index';
+const globalChatIndexStorageKey = 'chat.ChatSessionStore.globalIndex';
+const globalChatStorageRoot = URI.file('/test/userdata/globalStorage/globalChatSessions');
 
 class IndexWriteCountingStorageService extends TestStorageService {
 	indexWrites = 0;
+	globalIndexWrites = 0;
 
 	override store(key: string, value: StorageValue, scope: StorageScope, target: StorageTarget, external = false): void {
 		if (key === chatIndexStorageKey && !external) {
 			this.indexWrites++;
 		}
+		if (key === globalChatIndexStorageKey && !external) {
+			this.globalIndexWrites++;
+		}
 		super.store(key, value, scope, target, external);
 	}
 
-	getIndexTitles(scope: StorageScope): Record<string, string> {
-		const index: { entries: Record<string, { title: string }> } = JSON.parse(this.get(chatIndexStorageKey, scope, '{"entries":{}}'));
+	getIndexTitles(scope: StorageScope, key = chatIndexStorageKey): Record<string, string> {
+		const index: { entries: Record<string, { title: string }> } = JSON.parse(this.get(key, scope, '{"entries":{}}'));
 		return Object.fromEntries(Object.entries(index.entries).map(([key, entry]) => [key, entry.title]));
 	}
 }
@@ -99,6 +137,17 @@ suite('ChatSessionStore', () => {
 		const workspace = isEmptyWindow ? new Workspace('empty-window-id', []) : TestWorkspace;
 		instantiationService.stub(IWorkspaceContextService, new TestContextService(workspace));
 		return testDisposables.add(instantiationService.createInstance(ChatSessionStore));
+	}
+
+	function setHistoryScope(configuration: TestConfigurationService, scope: string): void {
+		const key = ChatConfiguration.SessionsHistoryScope;
+		void configuration.setUserConfiguration(key, scope);
+		configuration.onDidChangeConfigurationEmitter.fire({
+			affectsConfiguration: section => section === key,
+			affectedKeys: new Set([key]),
+			change: { keys: [key], overrides: [] },
+			source: ConfigurationTarget.USER,
+		});
 	}
 
 	setup(() => {
@@ -143,6 +192,156 @@ suite('ChatSessionStore', () => {
 
 		const storageFolder = store.getChatStorageFolder();
 		assert.ok(storageFolder.path.includes('emptyWindowChatSessions'));
+	});
+
+	test('getChatStorageFolder returns the global folder when history is stored globally', () => {
+		instantiationService.stub(IConfigurationService, new TestConfigurationService({ [ChatConfiguration.SessionsHistoryScope]: 'all' }));
+
+		for (const isEmptyWindow of [false, true]) {
+			const store = createChatSessionStore(isEmptyWindow);
+			assert.strictEqual(store.getChatStorageFolder().toString(), globalChatStorageRoot.toString());
+		}
+	});
+
+	test('stores sessions and the index in global storage when enabled', async () => {
+		const storageService = testDisposables.add(new IndexWriteCountingStorageService());
+		instantiationService.stub(IStorageService, storageService);
+		instantiationService.stub(IConfigurationService, new TestConfigurationService({ [ChatConfiguration.SessionsHistoryScope]: 'all' }));
+		const store = createChatSessionStore(false);
+		const model = testDisposables.add(createMockChatModel(LocalChatSessionUri.forSession('session-1'), { customTitle: 'Global title' }));
+
+		await store.storeSessions([model]);
+
+		assert.deepStrictEqual({
+			wroteGlobalIndex: storageService.globalIndexWrites > 0,
+			workspaceIndex: storageService.get(chatIndexStorageKey, StorageScope.WORKSPACE),
+			globalIndex: storageService.getIndexTitles(StorageScope.APPLICATION, globalChatIndexStorageKey),
+			writtenToGlobalStorage: fileService.writeOperations.length > 0 && fileService.writeOperations.every(operation => operation.resource.path.startsWith(globalChatStorageRoot.path + '/')),
+		}, {
+			wroteGlobalIndex: true,
+			workspaceIndex: undefined,
+			globalIndex: { 'session-1': 'Global title' },
+			writtenToGlobalStorage: true,
+		});
+	});
+
+	test('switching to global history copies workspace sessions and merges the index', async () => {
+		const configuration = new TestConfigurationService();
+		instantiationService.stub(IConfigurationService, configuration);
+		const storageService = testDisposables.add(new IndexWriteCountingStorageService());
+		instantiationService.stub(IStorageService, storageService);
+		const store = createChatSessionStore(false);
+		const legacyRoot = store.getChatStorageFolder();
+		const firstModel = testDisposables.add(createMockChatModel(LocalChatSessionUri.forSession('session-1'), { customTitle: 'Workspace session' }));
+		await store.storeSessions([firstModel]);
+		const legacySessionFile = fileService.writeOperations[0].resource;
+		fileService.setDirectory(legacyRoot, [legacySessionFile]);
+
+		setHistoryScope(configuration, 'all');
+		const index = await store.getIndex();
+
+		assert.deepStrictEqual({
+			storageFolder: store.getChatStorageFolder().toString(),
+			copied: fileService.copyOperations.map(operation => ({
+				source: operation.source.toString(),
+				target: operation.target.toString(),
+			})),
+			globalIndex: storageService.getIndexTitles(StorageScope.APPLICATION, globalChatIndexStorageKey),
+			indexTitles: Object.fromEntries(Object.entries(index).map(([key, entry]) => [key, entry.title])),
+			globalWrites: storageService.globalIndexWrites > 0,
+		}, {
+			storageFolder: globalChatStorageRoot.toString(),
+			copied: [{
+				source: legacySessionFile.toString(),
+				target: URI.joinPath(globalChatStorageRoot, legacySessionFile.path.split('/').pop()!).toString(),
+			}],
+			globalIndex: { 'session-1': 'Workspace session' },
+			indexTitles: { 'session-1': 'Workspace session' },
+			globalWrites: true,
+		});
+
+		const secondModel = testDisposables.add(createMockChatModel(LocalChatSessionUri.forSession('session-2'), { customTitle: 'Global session' }));
+		fileService.clearTracking();
+		await store.storeSessions([secondModel]);
+		assert.deepStrictEqual({
+			writtenToGlobalStorage: fileService.writeOperations.every(operation => operation.resource.path.startsWith(globalChatStorageRoot.path + '/')),
+			globalIndex: storageService.getIndexTitles(StorageScope.APPLICATION, globalChatIndexStorageKey),
+		}, {
+			writtenToGlobalStorage: true,
+			globalIndex: { 'session-1': 'Workspace session', 'session-2': 'Global session' },
+		});
+	});
+
+	test('merges global index entries written by another window before flushing', async () => {
+		const storageService = testDisposables.add(new IndexWriteCountingStorageService());
+		instantiationService.stub(IStorageService, storageService);
+		instantiationService.stub(IConfigurationService, new TestConfigurationService({ [ChatConfiguration.SessionsHistoryScope]: 'all' }));
+		const store = createChatSessionStore(false);
+		const firstModel = testDisposables.add(createMockChatModel(LocalChatSessionUri.forSession('session-1'), { customTitle: 'First' }));
+		await store.storeSessions([firstModel]);
+		const stored = JSON.parse(storageService.get(globalChatIndexStorageKey, StorageScope.APPLICATION, '{"entries":{}}')) as { entries: Record<string, Record<string, unknown> & { lastMessageDate: number }> };
+		const firstEntry = stored.entries['session-1'];
+		storageService.store(globalChatIndexStorageKey, JSON.stringify({
+			version: 1,
+			entries: { 'other-window-1': { ...firstEntry, sessionId: 'other-window-1', title: 'Other window', lastMessageDate: firstEntry.lastMessageDate + 1000 } },
+		}), StorageScope.APPLICATION, StorageTarget.MACHINE, true);
+
+		const secondModel = testDisposables.add(createMockChatModel(LocalChatSessionUri.forSession('session-2'), { customTitle: 'Second' }));
+		await store.storeSessions([secondModel]);
+		const mergedTitles = storageService.getIndexTitles(StorageScope.APPLICATION, globalChatIndexStorageKey);
+		assert.deepStrictEqual(mergedTitles, {
+			'session-1': 'First',
+			'session-2': 'Second',
+			'other-window-1': 'Other window',
+		});
+
+		await store.deleteSession('session-1');
+		storageService.store(globalChatIndexStorageKey, JSON.stringify({
+			version: 1,
+			entries: {
+				'session-1': firstEntry,
+				'session-2': { ...firstEntry, sessionId: 'session-2', title: 'Second' },
+				'other-window-1': { ...firstEntry, sessionId: 'other-window-1', title: 'Other window', lastMessageDate: firstEntry.lastMessageDate + 1000 },
+			},
+		}), StorageScope.APPLICATION, StorageTarget.MACHINE, true);
+		const thirdModel = testDisposables.add(createMockChatModel(LocalChatSessionUri.forSession('session-3'), { customTitle: 'Third' }));
+		await store.storeSessions([thirdModel]);
+
+		assert.deepStrictEqual(storageService.getIndexTitles(StorageScope.APPLICATION, globalChatIndexStorageKey), {
+			'session-2': 'Second',
+			'session-3': 'Third',
+			'other-window-1': 'Other window',
+		});
+	});
+
+	test('migrates workspace sessions into global storage at startup when enabled', async () => {
+		const storageService = testDisposables.add(new IndexWriteCountingStorageService());
+		instantiationService.stub(IStorageService, storageService);
+		const workspaceRoot = URI.file(`/test/workspaceStorage/${TestWorkspace.id}/chatSessions`);
+		const legacySessionFile = URI.joinPath(workspaceRoot, 'session-old.jsonl');
+		fileService.setDirectory(workspaceRoot, [legacySessionFile]);
+		storageService.store(chatIndexStorageKey, JSON.stringify({
+			version: 1,
+			entries: { 'session-old': { sessionId: 'session-old', title: 'Old session', lastMessageDate: 1 } },
+		}), StorageScope.WORKSPACE, StorageTarget.MACHINE, true);
+		instantiationService.stub(IConfigurationService, new TestConfigurationService({ [ChatConfiguration.SessionsHistoryScope]: 'all' }));
+
+		const store = createChatSessionStore(false);
+		await store.getIndex();
+
+		assert.deepStrictEqual({
+			copied: fileService.copyOperations.map(operation => ({
+				source: operation.source.toString(),
+				target: operation.target.toString(),
+			})),
+			globalIndex: storageService.getIndexTitles(StorageScope.APPLICATION, globalChatIndexStorageKey),
+		}, {
+			copied: [{
+				source: legacySessionFile.toString(),
+				target: URI.joinPath(globalChatStorageRoot, 'session-old.jsonl').toString(),
+			}],
+			globalIndex: { 'session-old': 'Old session' },
+		});
 	});
 
 	test('isSessionEmpty returns true for non-existent session', () => {
@@ -609,6 +808,27 @@ suite('ChatSessionStore', () => {
 
 			const newStorageRoot = store.getChatStorageFolder();
 			assert.ok(newStorageRoot.path.includes('new-workspace-id'), 'Storage root should be updated to new workspace location');
+		});
+
+		test('workspace transitions keep sessions in global storage when enabled', async () => {
+			instantiationService.stub(IConfigurationService, new TestConfigurationService({ [ChatConfiguration.SessionsHistoryScope]: 'all' }));
+			const store = createChatSessionStore(true);
+			const model = testDisposables.add(createMockChatModel(LocalChatSessionUri.forSession('session-1')));
+
+			await store.storeSessions([model]);
+			assert.strictEqual(store.getChatStorageFolder().toString(), globalChatStorageRoot.toString());
+
+			const oldWorkspace: IAnyWorkspaceIdentifier = { id: 'empty-window-id' };
+			const newWorkspace: IAnyWorkspaceIdentifier = { id: 'new-workspace-id', uri: URI.file('/test/folder') };
+			await mockWorkspaceEditingService.fireWorkspaceTransition(oldWorkspace, newWorkspace);
+
+			assert.deepStrictEqual({
+				storageFolder: store.getChatStorageFolder().toString(),
+				hasSessions: store.hasSessions(),
+			}, {
+				storageFolder: globalChatStorageRoot.toString(),
+				hasSessions: true,
+			});
 		});
 	});
 });

@@ -20,7 +20,7 @@ import { NullLogService } from '../../../../../../platform/log/common/log.js';
 import { IColorTheme, IThemeService } from '../../../../../../platform/theme/common/themeService.js';
 import { TestColorTheme } from '../../../../../../platform/theme/test/common/testThemeService.js';
 import { ChatWorkingLogoAtlasCache, IChatWorkingLogoAtlas, createChatWorkingLogoAtlas, getChatWorkingLogoAtlasKeyframes, hasChatWorkingLogoAtlas, loadChatWorkingLogoAtlasImage } from '../../../browser/widget/chatWorkingLogoAtlas.js';
-import { CHAT_WORKING_LOGO_DRAW_PAINT_ORDER, chatWorkingLogoFacePaths, getChatWorkingLogoDrawFrame } from '../../../browser/widget/chatWorkingLogoDraw.js';
+import { CHAT_WORKING_LOGO_DRAW_PAINT_ORDER, chatWorkingLogoDrawViewBox, chatWorkingLogoFaceStrokeWidth, chatWorkingLogoFaces, getChatWorkingLogoDrawFrame } from '../../../browser/widget/chatWorkingLogoDraw.js';
 import { ChatWorkingLogo, ChatWorkingProgressLogo } from '../../../browser/widget/chatWorkingLogo.js';
 import { ChatConfiguration, ChatProgressAnimation } from '../../../common/constants.js';
 
@@ -220,8 +220,8 @@ suite('ChatWorkingLogoAtlas', () => {
 		expected.width = expected.height = 24;
 		const expectedContext = expected.getContext('2d', { willReadFrequently: true });
 		assert.ok(expectedContext);
-		const svg = $.SVG<SVGSVGElement>('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: '6 6 84 84', width: 24, height: 24 },
-			...chatWorkingLogoFacePaths.map(d => $.SVG<SVGPathElement>('path', { d, fill: '#007acc' })));
+		const svg = $.SVG<SVGSVGElement>('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: chatWorkingLogoDrawViewBox, width: 24, height: 24 },
+			...chatWorkingLogoFaces.map(face => $.SVG<SVGPathElement>('path', { d: face.d, fill: face.fill, stroke: face.fill, 'stroke-width': String(chatWorkingLogoFaceStrokeWidth), 'stroke-linejoin': 'round' })));
 		const source = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }));
 		store.add(toDisposable(() => URL.revokeObjectURL(source)));
 		await loadChatWorkingLogoAtlasImage(image, source, token);
@@ -380,7 +380,7 @@ suite('ChatWorkingLogoAtlas', () => {
 			atlas: !!image(),
 			animations: logo.domNode.getAnimations({ subtree: true }).length,
 			hidden: mainWindow.getComputedStyle(logo.domNode).visibility,
-		}, { rgba: [36, 191, 165, 255], atlas: false, animations: 0, hidden: 'hidden' });
+		}, { rgba: [73, 49, 189, 255], atlas: false, animations: 0, hidden: 'hidden' });
 	}).timeout(atlasGenerationTimeout);
 
 	test('disposal during generation prevents late image and animation attachment', async () => {

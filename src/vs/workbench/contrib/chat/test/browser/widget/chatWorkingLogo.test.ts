@@ -18,7 +18,7 @@ import { TestConfigurationService } from '../../../../../../platform/configurati
 import { NullLogService } from '../../../../../../platform/log/common/log.js';
 import { IThemeService } from '../../../../../../platform/theme/common/themeService.js';
 import { ChatWorkingLogo, ChatWorkingProgressLogo, getConfiguredProgressAnimation } from '../../../browser/widget/chatWorkingLogo.js';
-import { getChatWorkingLogoDrawFrame } from '../../../browser/widget/chatWorkingLogoDraw.js';
+import { chatWorkingLogoDrawSweepStrokeWidth, getChatWorkingLogoDrawFrame } from '../../../browser/widget/chatWorkingLogoDraw.js';
 import { ChatConfiguration, ChatProgressAnimation } from '../../../common/constants.js';
 
 suite('ChatWorkingLogo', () => {
@@ -218,7 +218,7 @@ suite('ChatWorkingLogo', () => {
 		assert.deepStrictEqual(filters, ['none', 'none', 'none', 'none']);
 	});
 
-	test('Draw preserves the product mark with parabolic velocity and separate loops', () => {
+	test('Draw preserves the ChaosCode mark with parabolic velocity and separate loops', () => {
 		const staticLogo = store.add(new ChatWorkingLogo(ChatProgressAnimation.Off, 'stable'));
 		const { logo: drawLogo, advanceTo, hasPendingFrame } = createDynamicLogo(ChatProgressAnimation.Draw);
 		const drawPaths = [...drawLogo.domNode.querySelectorAll<SVGPathElement>('.chat-working-logo-draw-band')];
@@ -250,7 +250,7 @@ suite('ChatWorkingLogo', () => {
 		for (let index = 1; index < sampledTie.length; index++) {
 			maximumTravel = Math.max(maximumTravel, Math.abs(sampledTie[index].head - sampledTie[index - 1].head));
 		}
-		const compactDevicePixelScale = 0.84 * 12 / 84 * 2;
+		const compactDevicePixelScale = 12 / 768 * 2;
 		const tieStartSpeed = getChatWorkingLogoDrawFrame(0.00001).head / fullLength / 0.00001;
 		const longQuadraticStartSpeed = (2 / 0.42) / 7600;
 		assert.deepStrictEqual({
@@ -274,7 +274,7 @@ suite('ChatWorkingLogo', () => {
 			redundantActivationPreservedFrame: afterRedundantActivation.every((path, index) => path === moving[index]),
 			continuedAfterRedundantActivation: continued.some((path, index) => path !== moving[index]),
 			assembled,
-			allMotionWithinMark: coordinates.every(value => value > -1.5 && value < 101.5),
+			allMotionWithinMark: coordinates.every(value => value > -1.5 && value < 769.5),
 			tieCubic: [0.1, 0.2, 0.3].map(progress => Math.round(getChatWorkingLogoDrawFrame(progress).head / fullLength * 1000) / 1000),
 			hold: [0.4, 0.475, 0.55].map(progress => {
 				const frame = getChatWorkingLogoDrawFrame(progress);
@@ -300,15 +300,15 @@ suite('ChatWorkingLogo', () => {
 			cycleSpeedup: 1.5,
 			sameColor: true,
 			lazyArtwork: [false, true],
-			viewBox: '6 6 84 84',
+			viewBox: '0 0 768 768',
 			shapeRendering: 'geometricPrecision',
 			overflow: 'visible',
-			maskFills: ['#fff', '#fff', '#fff'],
-			maskStrokes: ['#fff', '#fff', '#fff'],
-			maskStrokeWidths: ['4', '4', '4'],
-			maskStrokeJoins: ['round', 'round', 'round'],
-			maskTransforms: Array(3).fill('translate(6 6) scale(0.84)'),
-			renderedFills: ['currentColor', 'currentColor', 'currentColor'],
+			maskFills: ['none', 'none'],
+			maskStrokes: ['#fff', '#fff'],
+			maskStrokeWidths: ['264', '264'],
+			maskStrokeJoins: ['round', 'round'],
+			maskTransforms: [null, null],
+			renderedFills: ['#7341EE', '#4931BD', '#A36AFF', '#2664ED', '#18BAFF', '#49E1F4'],
 			renderedGeometryMatchesStatic: true,
 			cssAnimations: 0,
 			pathChanged: true,
@@ -325,7 +325,7 @@ suite('ChatWorkingLogo', () => {
 				tieSlowest: 0,
 				untieSlowest: 0,
 			},
-			maximumTieDevicePixelTravelAt30Fps: 5.751,
+			maximumTieDevicePixelTravelAt30Fps: 2.311,
 			pendingAfterStop: false,
 		});
 	});
@@ -337,34 +337,35 @@ suite('ChatWorkingLogo', () => {
 		})));
 	});
 
-	test('Draw reveal preserves rounded tail outlines across assembled handoffs', () => {
+	test('Draw reveal keeps both ribbon start caps covered across assembled handoffs', () => {
 		const { logo } = createDynamicLogo(ChatProgressAnimation.Draw);
 		const faces = logo.domNode.querySelectorAll<SVGPathElement>('.chat-working-logo-face path');
 		const context = mainWindow.document.createElement('canvas').getContext('2d');
 		assert.ok(context);
-		context.lineWidth = 4;
+		context.lineWidth = chatWorkingLogoDrawSweepStrokeWidth;
+		context.lineCap = 'round';
 		context.lineJoin = 'round';
-		const bands = ['leg1', 'leg3'] as const;
-		const tips = bands.map((band, index) => {
-			const face = faces[index];
+		const startCaps = [
+			{ band: 'b' as const, face: faces[0], inCap: (x: number, y: number) => x < 140 && y < 300 },
+			{ band: 'a' as const, face: faces[3], inCap: (x: number, y: number) => x < 140 && y > 470 },
+		].map(({ band, face, inCap }) => {
 			const length = face.getTotalLength();
-			const points = Array.from({ length: 256 }, (_, index) => face.getPointAtLength(length * index / 256))
-				.filter(point => point.x < 17)
-				.map(point => ({ x: (point.x - 6) / 0.84, y: (point.y - 6) / 0.84 }));
+			const points = Array.from({ length: 512 }, (_, index) => face.getPointAtLength(length * index / 512))
+				.filter(point => inCap(point.x, point.y));
 			return { band, points };
 		});
 		const handoffs = [0.39999, 0.55, 0.55001, 0.58].map(progress => {
 			const frame = getChatWorkingLogoDrawFrame(progress);
-			return tips.map(({ band, points }) => {
+			return startCaps.map(({ band, points }) => {
 				const mask = new mainWindow.Path2D(frame.paths[band]);
-				return points.every(point => context.isPointInPath(mask, point.x, point.y) || context.isPointInStroke(mask, point.x, point.y));
+				return points.every(point => context.isPointInStroke(mask, point.x, point.y));
 			});
 		});
 		assert.deepStrictEqual({
-			bothTipsSampled: tips.every(tip => tip.points.length > 10),
+			bothCapsSampled: startCaps.every(cap => cap.points.length > 10),
 			handoffs,
 		}, {
-			bothTipsSampled: true,
+			bothCapsSampled: true,
 			handoffs: Array.from({ length: 4 }, () => [true, true]),
 		});
 	});
@@ -389,7 +390,7 @@ suite('ChatWorkingLogo', () => {
 			duration: logo.drawDurationMs,
 		}, {
 			updates: 60,
-			paths: [frame.paths.leg1, frame.paths.leg3, frame.paths.bar],
+			paths: [frame.paths.b, frame.paths.a],
 			duration: 2667,
 		});
 	});

@@ -15,8 +15,21 @@ import { ChatConfiguration } from './constants.js';
 
 /** Only an explicit user opt-in broadens history. The session's working directory stays unchanged. */
 export function observeAllWorkspaceHistory(configurationService: IConfigurationService): IObservable<boolean> {
-	const scope = observableConfigValue<string>(ChatConfiguration.AgentHistoryScope, 'workspace', configurationService);
+	const showAll = observableConfigValue<boolean>(ChatConfiguration.ShowAllWorkspaceSessions, false, configurationService);
+	const viewScope = observableConfigValue<string>(ChatConfiguration.AgentHistoryScope, 'workspace', configurationService);
+	const storageScope = observableConfigValue<string>(ChatConfiguration.SessionsHistoryScope, 'workspace', configurationService);
+	return derived(reader => showAll.read(reader) || viewScope.read(reader) === 'all' || storageScope.read(reader) === 'all');
+}
+
+/** Whether session history is stored globally across workspaces, as {@link ChatConfiguration.SessionsHistoryScope} opts into. */
+export function observeGlobalHistoryStorage(configurationService: IConfigurationService): IObservable<boolean> {
+	const scope = observableConfigValue<string>(ChatConfiguration.SessionsHistoryScope, 'workspace', configurationService);
 	return derived(reader => scope.read(reader) === 'all');
+}
+
+/** Synchronous form of {@link observeGlobalHistoryStorage}. */
+export function isGlobalHistoryStorageEnabled(configurationService: IConfigurationService): boolean {
+	return configurationService.getValue<string>(ChatConfiguration.SessionsHistoryScope) === 'all';
 }
 
 export const IChatViewSessionsListService = createDecorator<IChatViewSessionsListService>('chatViewSessionsListService');

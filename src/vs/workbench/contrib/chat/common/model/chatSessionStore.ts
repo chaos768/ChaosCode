@@ -30,7 +30,7 @@ import { IAgentsModeService } from '../../../../services/agentsMode/common/agent
 import { IWorkspaceEditingService } from '../../../../services/workspaces/common/workspaceEditing.js';
 import { getStatsForSession } from '../chat.js';
 import { IChatSessionStats, IChatSessionTiming, ResponseModelState } from '../chatService/chatService.js';
-import { ChatAgentLocation, ChatPermissionLevel } from '../constants.js';
+import { ChatAgentLocation, ChatConfiguration, ChatPermissionLevel } from '../constants.js';
 import { ChatEditingSessionState, ModifiedFileEntryState } from '../editing/chatEditingService.js';
 import { ChatModel, ISerializableChatData, ISerializableChatDataIn, ISerializableChatModelInputState, ISerializableChatsData, ISerializedChatDataReference, normalizeSerializableChatData } from './chatModel.js';
 import { ChatSessionOperationLog } from './chatSessionOperationLog.js';
@@ -40,6 +40,7 @@ import { stringifyEntryWithFallback } from './objectMutationLog.js';
 const maxPersistedSessions = 400;
 
 const ChatIndexStorageKey = 'chat.ChatSessionStore.index';
+const ChatGlobalIndexStorageKey = 'chat.ChatSessionStore.globalIndex';
 const ChatTransferIndexStorageKey = 'ChatSessionStore.transferIndex';
 
 const RELOCATED_SESSION_SCAN_TTL_MS = 30 * 1000;
@@ -56,6 +57,9 @@ interface IRelocatedChatSession {
 
 export class ChatSessionStore extends Disposable {
 	private storageRoot: URI;
+	/** Root used when history is stored per workspace instead of globally. */
+	private legacyWorkspaceStorageRoot: URI;
+	private readonly globalStorageRoot: URI;
 	private readonly previousEmptyWindowStorageRoot: URI | undefined;
 	private readonly transferredSessionStorageRoot: URI;
 
@@ -86,9 +90,11 @@ export class ChatSessionStore extends Disposable {
 
 		const isEmptyWindow = this.isEmptyWindow();
 		const workspaceId = this.workspaceContextService.getWorkspace().id;
-		this.storageRoot = isEmptyWindow ?
+		this.legacyWorkspaceStorageRoot = isEmptyWindow ?
 			joinPath(this.userDataProfilesService.defaultProfile.globalStorageHome, 'emptyWindowChatSessions') :
 			joinPath(this.environmentService.workspaceStorageHome, workspaceId, 'chatSessions');
+		this.globalStorageRoot = joinPath(this.userDataProfilesService.defaultProfile.globalStorageHome, 'globalChatSessions');
+		this.storageRoot = this.isGlobalHistoryStorage() ? this.globalStorageRoot : this.legacyWorkspaceStorageRoot;
 
 		this.previousEmptyWindowStorageRoot = isEmptyWindow ?
 			joinPath(this.environmentService.workspaceStorageHome, 'no-workspace', 'chatSessions') :
@@ -96,13 +102,29 @@ export class ChatSessionStore extends Disposable {
 
 		this.transferredSessionStorageRoot = joinPath(this.userDataProfilesService.defaultProfile.globalStorageHome, 'transferredChatSessions');
 
-		// Empty windows share the index in application storage. When another window
+		// Empty windows and global history share the index in application storage. When another window
 		// overwrites it, write this window's index again on the next flush.
 		this._register(this.storageService.onDidChangeValue(StorageScope.APPLICATION, ChatIndexStorageKey, this._store)(e => {
 			if (e.external) {
 				this.indexDirty = true;
 			}
 		}));
+		this._register(this.storageService.onDidChangeValue(StorageScope.APPLICATION, ChatGlobalIndexStorageKey, this._store)(e => {
+			if (e.external && this.isGlobalHistoryStorage()) {
+				this.indexDirty = true;
+				this.externalGlobalIndexChanged = true;
+			}
+		}));
+
+		// Switching the history scope changes where session files and the index live.
+		this._register(this.configurationService.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration(ChatConfiguration.SessionsHistoryScope)) {
+				void this.storeQueue.queue(() => this.handleHistoryScopeChange());
+			}
+		}));
+		if (this.isGlobalHistoryStorage()) {
+			void this.storeQueue.queue(() => this.migrateHistoryToGlobalStorage());
+		}
 
 		// Listen to workspace transitions to migrate chat sessions
 		this._register(this.workspaceEditingService.onDidEnterWorkspace(event => {
@@ -143,6 +165,16 @@ export class ChatSessionStore extends Disposable {
 		const newStorageRoot = isNewWorkspaceEmpty ?
 			joinPath(this.userDataProfilesService.defaultProfile.globalStorageHome, 'emptyWindowChatSessions') :
 			joinPath(this.environmentService.workspaceStorageHome, newWorkspaceId, 'chatSessions');
+		this.legacyWorkspaceStorageRoot = newStorageRoot;
+
+		if (this.isGlobalHistoryStorage()) {
+			// Global history storage does not depend on the current workspace, but
+			// bring any sessions saved in the entered workspace into it.
+			this.storageRoot = this.globalStorageRoot;
+			this.relocatedSessionCache = undefined;
+			await this.migrateHistoryToGlobalStorage([newStorageRoot]);
+			return;
+		}
 
 		// If the storage roots are identical, there is nothing to migrate
 		if (isEqual(oldStorageRoot, newStorageRoot)) {
@@ -155,6 +187,162 @@ export class ChatSessionStore extends Disposable {
 
 		// Migrate session files from old to new location
 		await this.migrateSessionsToNewWorkspace(oldStorageRoot, wasEmptyWindow, isNewWorkspaceEmpty);
+	}
+
+	private isGlobalHistoryStorage(): boolean {
+		return this.configurationService.getValue<string>(ChatConfiguration.SessionsHistoryScope) === 'all';
+	}
+
+	private getIndexStorageKey(): string {
+		return this.isGlobalHistoryStorage() ? ChatGlobalIndexStorageKey : ChatIndexStorageKey;
+	}
+
+	private async handleHistoryScopeChange(): Promise<void> {
+		const global = this.isGlobalHistoryStorage();
+		const targetRoot = global ? this.globalStorageRoot : this.legacyWorkspaceStorageRoot;
+		if (isEqual(targetRoot, this.storageRoot)) {
+			return;
+		}
+		this.logService.info(`ChatSessionStore: History scope changed to ${global ? 'all workspaces' : 'current workspace'}`);
+		this.storageRoot = targetRoot;
+		this.indexCache = undefined;
+		this.indexDirty = true;
+		this.externalGlobalIndexChanged = false;
+		this.deletedGlobalIndexKeys.clear();
+		this.relocatedSessionCache = undefined;
+		this.relocatedWorkingDirectoryCache.clear();
+		if (global) {
+			await this.migrateHistoryToGlobalStorage();
+		} else {
+			this.flushIndexIfChanged('Error writing index after changing chat history scope');
+		}
+	}
+
+	/** Moves sessions saved per workspace into global history storage and merges the indexes. */
+	private async migrateHistoryToGlobalStorage(extraRoots?: readonly URI[]): Promise<void> {
+		try {
+			const index = this.internalGetIndex();
+			// Merge the index of the workspace this window was in before switching scopes.
+			this.mergeLegacyIndex(index, this.storageService.get(ChatIndexStorageKey, this.isEmptyWindow() ? StorageScope.APPLICATION : StorageScope.WORKSPACE, undefined));
+
+			const roots = await this.getLegacyHistoryRoots(extraRoots);
+			for (const root of roots) {
+				await this.migrateLegacyRootToGlobalStorage(root, index);
+			}
+			this.relocatedSessionCache = undefined;
+			this.relocatedWorkingDirectoryCache.clear();
+			this.indexDirty = true;
+			this.flushIndexIfChanged('Error writing index after migrating chat history to global storage');
+		} catch (e) {
+			this.reportError('globalHistoryMigration', 'Error migrating chat history to global storage', e);
+		}
+	}
+
+	private mergeLegacyIndex(index: IChatSessionIndexData, raw: string | undefined, skipKeys?: ReadonlySet<string>): void {
+		if (!raw) {
+			return;
+		}
+		try {
+			const legacy = JSON.parse(raw) as unknown;
+			if (!isChatSessionIndex(legacy)) {
+				return;
+			}
+			for (const [key, entry] of Object.entries(legacy.entries)) {
+				if (skipKeys?.has(key)) {
+					continue;
+				}
+				const existing = index.entries[key];
+				if (!existing || entry.lastMessageDate > existing.lastMessageDate) {
+					this.setIndexEntry(index, key, entry);
+				}
+			}
+		} catch (e) {
+			this.logService.warn('ChatSessionStore: Ignoring invalid legacy chat session index during global history migration', toErrorMessage(e));
+		}
+	}
+
+	private async getLegacyHistoryRoots(extraRoots?: readonly URI[]): Promise<URI[]> {
+		const roots = new Map<string, URI>();
+		const add = (root: URI) => {
+			if (!isEqual(root, this.globalStorageRoot)) {
+				roots.set(root.toString(), root);
+			}
+		};
+		add(this.legacyWorkspaceStorageRoot);
+		add(joinPath(this.userDataProfilesService.defaultProfile.globalStorageHome, 'emptyWindowChatSessions'));
+		if (this.previousEmptyWindowStorageRoot) {
+			add(this.previousEmptyWindowStorageRoot);
+		}
+		for (const root of extraRoots ?? []) {
+			add(root);
+		}
+		if (extraRoots) {
+			return [...roots.values()];
+		}
+
+		const workspaceStorageHome = this.environmentService.workspaceStorageHome;
+		try {
+			const storageRoot = await this.fileService.resolve(workspaceStorageHome);
+			for (const child of storageRoot.children ?? []) {
+				if (child.isDirectory) {
+					add(joinPath(child.resource, 'chatSessions'));
+				}
+			}
+		} catch (e) {
+			if (toFileOperationResult(e) !== FileOperationResult.FILE_NOT_FOUND) {
+				this.reportError('globalHistoryMigration', `Error reading workspace storage folder ${workspaceStorageHome.toString()}`, e);
+			}
+		}
+		return [...roots.values()];
+	}
+
+	private async migrateLegacyRootToGlobalStorage(root: URI, index: IChatSessionIndexData): Promise<void> {
+		if (!await this.fileExists(root)) {
+			return;
+		}
+		let directory: IFileStat;
+		try {
+			directory = await this.fileService.resolve(root);
+		} catch (e) {
+			if (toFileOperationResult(e) !== FileOperationResult.FILE_NOT_FOUND) {
+				this.reportError('globalHistoryMigration', `Error reading chat sessions folder ${root.toString()}`, e);
+			}
+			return;
+		}
+		const metadataSources = new Map<string, { resource: URI; isLog: boolean }>();
+		for (const file of directory.children ?? []) {
+			if (file.isDirectory) {
+				continue;
+			}
+			const match = SESSION_FILE_EXTENSION_PATTERN.exec(file.name);
+			if (!match) {
+				continue;
+			}
+			const [, sessionId, extension] = match;
+			const isLog = extension === 'jsonl';
+			const existing = metadataSources.get(sessionId);
+			if (!existing || isLog) {
+				metadataSources.set(sessionId, { resource: file.resource, isLog });
+			}
+			const target = joinPath(this.globalStorageRoot, file.name);
+			try {
+				await this.fileService.copy(file.resource, target, false);
+			} catch (e) {
+				if (toFileOperationResult(e) !== FileOperationResult.FILE_MOVE_CONFLICT) {
+					this.reportError('globalHistoryMigration', `Error copying chat session file ${file.name} to global history storage`, e);
+				}
+			}
+		}
+		for (const [sessionId, source] of metadataSources) {
+			if (index.entries[sessionId]) {
+				continue;
+			}
+			const metadata = await this.readRelocatedSessionMetadata(source.resource, source.isLog);
+			if (metadata) {
+				this.setIndexEntry(index, sessionId, { ...metadata, sessionId });
+			}
+		}
+		this.logService.info(`ChatSessionStore: Migrated chat sessions from ${root.toString()} to global history storage`);
 	}
 
 	private async migrateSessionsToNewWorkspace(oldStorageRoot: URI, wasEmptyWindow: boolean, isNewWorkspaceEmpty: boolean): Promise<void> {
@@ -451,6 +639,7 @@ export class ChatSessionStore extends Disposable {
 		if (!equals(index.entries[key], metadata)) {
 			index.entries[key] = metadata;
 			this.indexDirty = true;
+			this.deletedGlobalIndexKeys.delete(key);
 		}
 	}
 
@@ -458,6 +647,7 @@ export class ChatSessionStore extends Disposable {
 		if (index.entries[key]) {
 			delete index.entries[key];
 			this.indexDirty = true;
+			this.deletedGlobalIndexKeys.add(key);
 		}
 	}
 
@@ -476,9 +666,14 @@ export class ChatSessionStore extends Disposable {
 			return;
 		}
 
+		if (this.isGlobalHistoryStorage() && this.externalGlobalIndexChanged) {
+			// Another window shares the global index. Merge its entries so writing ours does not drop them.
+			this.mergeLegacyIndex(index, this.storageService.get(ChatGlobalIndexStorageKey, StorageScope.APPLICATION, undefined), this.deletedGlobalIndexKeys);
+		}
 		try {
-			this.storageService.store(ChatIndexStorageKey, index, this.getIndexStorageScope(), StorageTarget.MACHINE);
+			this.storageService.store(this.getIndexStorageKey(), index, this.getIndexStorageScope(), StorageTarget.MACHINE);
 			this.indexDirty = false;
+			this.externalGlobalIndexChanged = false;
 		} catch (e) {
 			// Only if JSON.stringify fails, AFAIK
 			this.reportError('indexWrite', errorMessage, e);
@@ -486,7 +681,7 @@ export class ChatSessionStore extends Disposable {
 	}
 
 	private getIndexStorageScope(): StorageScope {
-		return this.isEmptyWindow() ? StorageScope.APPLICATION : StorageScope.WORKSPACE;
+		return this.isEmptyWindow() || this.isGlobalHistoryStorage() ? StorageScope.APPLICATION : StorageScope.WORKSPACE;
 	}
 
 	/** A window without folders and without a workspace file. */
@@ -613,6 +808,12 @@ export class ChatSessionStore extends Disposable {
 	 */
 	private indexDirty = false;
 
+	/** Whether another window wrote the global index since this window last wrote it. */
+	private externalGlobalIndexChanged = false;
+
+	/** Global index entries deleted here, which merging another window's index must not bring back. */
+	private readonly deletedGlobalIndexKeys = new Set<string>();
+
 	private internalGetIndex(): IChatSessionIndexData {
 		if (this.indexCache) {
 			return this.indexCache;
@@ -621,7 +822,7 @@ export class ChatSessionStore extends Disposable {
 		// Write the freshly loaded index on the next flush, which persists any normalization below
 		this.indexDirty = true;
 
-		const data = this.storageService.get(ChatIndexStorageKey, this.getIndexStorageScope(), undefined);
+		const data = this.storageService.get(this.getIndexStorageKey(), this.getIndexStorageScope(), undefined);
 		if (!data) {
 			this.indexCache = { version: 1, entries: {} };
 			return this.indexCache;
@@ -675,13 +876,13 @@ export class ChatSessionStore extends Disposable {
 	}
 
 	logIndex(): void {
-		const data = this.storageService.get(ChatIndexStorageKey, this.getIndexStorageScope(), undefined);
+		const data = this.storageService.get(this.getIndexStorageKey(), this.getIndexStorageScope(), undefined);
 		this.logService.info('ChatSessionStore index: ', data);
 	}
 
 	async migrateDataIfNeeded(getInitialData: () => ISerializableChatsData | undefined): Promise<void> {
 		await this.storeQueue.queue(async () => {
-			const data = this.storageService.get(ChatIndexStorageKey, this.getIndexStorageScope(), undefined);
+			const data = this.storageService.get(this.getIndexStorageKey(), this.getIndexStorageScope(), undefined);
 			const needsMigrationFromStorageService = !data;
 			if (needsMigrationFromStorageService) {
 				const initialData = getInitialData();

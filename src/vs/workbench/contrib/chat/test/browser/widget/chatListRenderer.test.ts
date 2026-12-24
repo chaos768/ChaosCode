@@ -4218,7 +4218,7 @@ suite('ChatListRenderer', () => {
 				sameLogo: true,
 				iconVisibility: animation === 'drawMonochromeNoIcon' ? 'hidden' : 'visible',
 				iconAnimations: 0,
-				drawBands: 3,
+				drawBands: 2,
 				text: 'Working',
 				textVisibility: 'visible',
 				textAligned: true,
@@ -14591,7 +14591,7 @@ suite('ChatListRenderer', () => {
 		const expected = {
 			shimmers: [{ location: 'footer', paintsText: true, includesDetail: false }],
 			logoAnimations: 0,
-			drawBands: 3,
+			drawBands: 2,
 			innerRows: 0,
 			headerLogos: 0,
 			footerIsLast: true,

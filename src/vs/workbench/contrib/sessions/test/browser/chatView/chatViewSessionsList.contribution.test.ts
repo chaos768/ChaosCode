@@ -567,16 +567,17 @@ suite('ChatViewSessionsGate', () => {
 	});
 
 	test('changes workspace history scope live without switching chat providers', async () => {
-		const config = new TestConfigurationService();
-		const key = ChatConfiguration.AgentHistoryScope;
-		const services = [undefined, 'wsl+Ubuntu'].map(remoteAuthority => new ChatViewSessionsListService(config,
-			upcastPartial<IWorkbenchEnvironmentService>({ isSessionsWindow: false, remoteAuthority }), new NullAgentsModeService()));
-		for (const scope of ['workspace', 'all', 'workspace', 'invalid']) {
-			await config.setUserConfiguration(key, scope);
-			config.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: setting => setting === key, affectedKeys: new Set([key]), source: ConfigurationTarget.USER }));
-			for (const service of services) {
-				assert.strictEqual(service.listsAllSessions.get(), scope === 'all');
-				assert.strictEqual(service.enabled.get(), false);
+		for (const key of [ChatConfiguration.AgentHistoryScope, ChatConfiguration.SessionsHistoryScope]) {
+			const config = new TestConfigurationService();
+			const services = [undefined, 'wsl+Ubuntu'].map(remoteAuthority => new ChatViewSessionsListService(config,
+				upcastPartial<IWorkbenchEnvironmentService>({ isSessionsWindow: false, remoteAuthority }), new NullAgentsModeService()));
+			for (const scope of ['workspace', 'all', 'workspace', 'invalid']) {
+				await config.setUserConfiguration(key, scope);
+				config.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: setting => setting === key, affectedKeys: new Set([key]), source: ConfigurationTarget.USER }));
+				for (const service of services) {
+					assert.strictEqual(service.listsAllSessions.get(), scope === 'all');
+					assert.strictEqual(service.enabled.get(), false);
+				}
 			}
 		}
 	});

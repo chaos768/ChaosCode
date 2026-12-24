@@ -1636,7 +1636,7 @@ async function renderPersistentProgressScenario(context: ComponentFixtureContext
 		throw new Error(`${progressAnimation} progress must use requestAnimationFrame instead of CSS animations`);
 	}
 	const drawPaths = [...logo.querySelectorAll<SVGPathElement>('.chat-working-logo-draw-band')];
-	if (!noIcon && drawPaths.length !== 3) {
+	if (!noIcon && drawPaths.length !== 2) {
 		throw new Error(`${progressAnimation} progress did not render all Draw mask bands`);
 	}
 	const drawPathData = drawPaths.map(path => path.getAttribute('d') ?? '');

@@ -1080,7 +1080,18 @@ configurationRegistry.registerConfiguration({
 				nls.localize('chat.historyScope.workspace', "Current Workspace"),
 				nls.localize('chat.historyScope.all', "All Workspaces"),
 			],
-			description: nls.localize('chat.historyScope', "Choose which agent sessions appear in Chat. Showing all workspaces does not change the working directory of existing sessions."),
+			description: nls.localize('chat.historyScope', "Choose which agent sessions appear in Chat. This setting only changes what is shown; session history is still stored with its workspace and existing sessions keep their working directory."),
+		},
+		[ChatConfiguration.SessionsHistoryScope]: {
+			type: 'string',
+			scope: ConfigurationScope.APPLICATION,
+			default: 'workspace',
+			enum: ['workspace', 'all'],
+			enumItemLabels: [
+				nls.localize('chat.sessionsHistoryScope.workspace', "Current Workspace"),
+				nls.localize('chat.sessionsHistoryScope.all', "All Workspaces"),
+			],
+			description: nls.localize('chat.sessionsHistoryScope', "Choose whether agent session history is shown and stored globally across all workspaces. Selecting 'All Workspaces' stores session history independently of the workspace, so sessions remain available and can be continued after their original workspace is removed."),
 		},
 		[ChatConfiguration.ChatViewSessionsEnabled]: {
 			type: 'boolean',

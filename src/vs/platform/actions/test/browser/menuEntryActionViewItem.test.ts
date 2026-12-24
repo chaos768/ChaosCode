@@ -123,6 +123,44 @@ suite('Context menu alternative actions', () => {
 suite('MenuEntryActionViewItem icons', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 
+	test('Alt click survives native page blur without changing the next click', async () => {
+		const contextKeyService = new MockContextKeyService();
+		const instantiationService = disposables.add(new TestInstantiationService());
+		instantiationService.stub(IKeybindingService, new MockKeybindingService());
+		instantiationService.stub(INotificationService, new TestNotificationService());
+		instantiationService.stub(IContextKeyService, contextKeyService);
+		instantiationService.stub(IThemeService, new TestThemeService());
+		instantiationService.stub(IContextMenuService, new class extends mock<IContextMenuService>() { });
+		instantiationService.stub(IAccessibilityService, new TestAccessibilityService());
+
+		const commands: string[] = [];
+		const action = new MenuItemAction(
+			{ id: 'primary', title: 'Primary' },
+			{ id: 'alternative', title: 'Alternative' },
+			undefined, undefined, undefined, contextKeyService,
+			new class extends mock<ICommandService>() {
+				override async executeCommand<T>(id: string): Promise<T | undefined> {
+					commands.push(id);
+					return undefined;
+				}
+			}
+		);
+		const modifiers = ModifierKeyEmitter.getInstance();
+		disposables.add(toDisposable(() => modifiers.resetKeyStatus()));
+		const item = disposables.add(instantiationService.createInstance(MenuEntryActionViewItem, action, undefined));
+		const container = $('.action-item');
+		item.render(container);
+		container.dispatchEvent(new MouseEvent('mouseenter'));
+		modifiers.setExternalAltKey(true);
+		container.dispatchEvent(new MouseEvent('mousedown', { altKey: true }));
+		modifiers.setExternalAltKey(false);
+		assert.strictEqual(container.querySelector('.action-label')?.textContent, 'Alternative');
+		container.dispatchEvent(new MouseEvent('mouseup', { altKey: true }));
+		await item.onClick(new MouseEvent('click', { altKey: true }));
+		await item.onClick(new MouseEvent('click'));
+		assert.deepStrictEqual(commands, ['alternative', 'primary']);
+	});
+
 	test('tints only opted-in SVGs and preserves tint in split buttons and disabled actions', () => {
 		const contextKeyService = new MockContextKeyService();
 		const commandService = new class extends mock<ICommandService>() { };

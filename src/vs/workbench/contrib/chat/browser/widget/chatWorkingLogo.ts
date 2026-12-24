@@ -17,7 +17,7 @@ import { asCssVariable } from '../../../../../platform/theme/common/colorUtils.j
 import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
 import { ChatConfiguration, ChatProgressAnimation } from '../../common/constants.js';
 import { chatWorkingProgressInsidersIconForeground, chatWorkingProgressStableIconForeground } from '../../common/widget/chatColors.js';
-import { CHAT_WORKING_LOGO_DRAW_PAINT_ORDER, ChatWorkingLogoDrawBand, chatWorkingLogoDrawDuration, chatWorkingLogoFacePaths, getChatWorkingLogoDrawFrame } from './chatWorkingLogoDraw.js';
+import { CHAT_WORKING_LOGO_DRAW_PAINT_ORDER, ChatWorkingLogoDrawBand, chatWorkingLogoDrawDuration, chatWorkingLogoDrawSize, chatWorkingLogoDrawSweepStrokeWidth, chatWorkingLogoDrawViewBox, chatWorkingLogoFaceStrokeWidth, chatWorkingLogoFaces, getChatWorkingLogoDrawFrame } from './chatWorkingLogoDraw.js';
 import { acquireChatWorkingLogoAtlas, getChatWorkingLogoAtlasKeyframes, hasChatWorkingLogoAtlas, loadChatWorkingLogoAtlasImage } from './chatWorkingLogoAtlas.js';
 import './media/chatWorkingLogo.css';
 
@@ -121,8 +121,14 @@ export class ChatWorkingLogo extends Disposable {
 		this.isMotionReducedOverride = animationOptions.isMotionReduced;
 
 		const wrapper = append(this.domNode, $('span.chat-working-logo-face'));
-		wrapper.appendChild($.SVG<SVGSVGElement>('svg', { viewBox: '6 6 84 84', width: '100%', height: '100%', focusable: 'false' },
-			...chatWorkingLogoFacePaths.map(path => $.SVG<SVGPathElement>('path', { d: path, fill: 'currentColor' }))));
+		wrapper.appendChild($.SVG<SVGSVGElement>('svg', { viewBox: chatWorkingLogoDrawViewBox, width: '100%', height: '100%', focusable: 'false' },
+			...chatWorkingLogoFaces.map(face => $.SVG<SVGPathElement>('path', {
+				d: face.d,
+				fill: face.fill,
+				stroke: face.fill,
+				'stroke-width': String(chatWorkingLogoFaceStrokeWidth),
+				'stroke-linejoin': 'round',
+			}))));
 		const visibilityObserver: typeof observeVisibility = animationOptions.observeVisibility ?? observeVisibility;
 		this._register(visibilityObserver(this.domNode, visible => {
 			if (this.visible !== visible) {
@@ -306,38 +312,47 @@ export class ChatWorkingLogo extends Disposable {
 		const maskId = ++drawMaskIdPool;
 		const defs = $.SVG<SVGDefsElement>('defs');
 		const artwork = $.SVG<SVGGElement>('g', { class: 'chat-working-logo-draw-artwork' });
-		for (let index = 0; index < CHAT_WORKING_LOGO_DRAW_PAINT_ORDER.length; index++) {
-			const band = CHAT_WORKING_LOGO_DRAW_PAINT_ORDER[index];
+		for (const band of CHAT_WORKING_LOGO_DRAW_PAINT_ORDER) {
 			const maskPath = $.SVG<SVGPathElement>('path', {
 				class: `chat-working-logo-draw-band chat-working-logo-draw-band-${band}`,
-				fill: '#fff',
+				fill: 'none',
 				stroke: '#fff',
-				'stroke-width': '4',
+				'stroke-width': String(chatWorkingLogoDrawSweepStrokeWidth),
+				'stroke-linecap': 'round',
 				'stroke-linejoin': 'round',
-				transform: 'translate(6 6) scale(0.84)',
 			});
 			const mask = $.SVG<SVGMaskElement>('mask', {
 				id: `chat-working-logo-draw-mask-${maskId}-${band}`,
 				x: '0',
 				y: '0',
-				width: '96',
-				height: '96',
+				width: String(chatWorkingLogoDrawSize),
+				height: String(chatWorkingLogoDrawSize),
 				maskUnits: 'userSpaceOnUse',
 				'mask-type': 'alpha',
 			}, maskPath);
-			const renderedFace = $.SVG<SVGPathElement>('path', {
-				class: `chat-working-logo-draw-face chat-working-logo-draw-face-${band}`,
-				d: chatWorkingLogoFacePaths[index],
-				fill: 'currentColor',
+			defs.appendChild(mask);
+			this.drawPaths.set(band, maskPath);
+			const ribbon = $.SVG<SVGGElement>('g', {
+				class: `chat-working-logo-draw-ribbon chat-working-logo-draw-ribbon-${band}`,
 				mask: `url(#chat-working-logo-draw-mask-${maskId}-${band})`,
 			});
-			defs.appendChild(mask);
-			artwork.appendChild(renderedFace);
-			this.drawPaths.set(band, maskPath);
+			for (const face of chatWorkingLogoFaces) {
+				if (face.band === band) {
+					ribbon.appendChild($.SVG<SVGPathElement>('path', {
+						class: `chat-working-logo-draw-face chat-working-logo-draw-face-${band}`,
+						d: face.d,
+						fill: face.fill,
+						stroke: face.fill,
+						'stroke-width': String(chatWorkingLogoFaceStrokeWidth),
+						'stroke-linejoin': 'round',
+					}));
+				}
+			}
+			artwork.appendChild(ribbon);
 		}
 		const wrapper = append(this.domNode, $('span.chat-working-logo-draw-container'));
 		wrapper.appendChild($.SVG<SVGSVGElement>('svg', {
-			viewBox: '6 6 84 84',
+			viewBox: chatWorkingLogoDrawViewBox,
 			width: '100%',
 			height: '100%',
 			focusable: 'false',

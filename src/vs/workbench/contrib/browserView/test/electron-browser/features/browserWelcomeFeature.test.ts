@@ -11,7 +11,7 @@ import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
-import { IStorageService, StorageScope } from '../../../../../../platform/storage/common/storage.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../../../platform/storage/common/storage.js';
 import { workbenchInstantiationService } from '../../../../../test/browser/workbenchTestServices.js';
 import { BrowserFavoritesFeature } from '../../../electron-browser/features/browserFavoritesFeature.js';
 import { BrowserWelcomeFeature } from '../../../electron-browser/features/browserWelcomeFeature.js';
@@ -221,6 +221,31 @@ suite('Browser Start Page', () => {
 		assert.strictEqual(element.querySelector('.browser-start-page-favorite-avatar')?.textContent, 'D');
 	});
 
+	test('merges workspace favorites once, preserving global names and subsequent deletions', () => {
+		const services = workbenchInstantiationService(undefined, store);
+		const storage = services.get(IStorageService);
+		const editor = upcastPartial<BrowserEditor>({ onDidChangeModel: Event.None });
+		const first = store.add(services.createInstance(BrowserFavoritesFeature, editor));
+		const shared = 'https://example.com/';
+		const imported = 'https://example.org/';
+		first.addFavorite(shared);
+		first.renameFavorite(shared, 'Global');
+		storage.store('workbench.browser.favorites', JSON.stringify([shared, imported]), StorageScope.WORKSPACE, StorageTarget.USER);
+		storage.store('workbench.browser.favoriteNames', { [shared]: 'Local', [imported]: 'Docs' }, StorageScope.WORKSPACE, StorageTarget.USER);
+
+		const second = store.add(services.createInstance(BrowserFavoritesFeature, editor));
+		assert.deepStrictEqual(first.favorites, [shared, imported]);
+		assert.strictEqual(second.getFavoriteName(shared), 'Global');
+		assert.strictEqual(first.getFavoriteName(imported), 'Docs');
+		assert.deepStrictEqual(storage.getObject('workbench.browser.favoriteNames', StorageScope.APPLICATION), { [shared]: 'Global', [imported]: 'Docs' });
+		assert.strictEqual(storage.get('workbench.browser.favorites', StorageScope.WORKSPACE), undefined);
+		assert.strictEqual(storage.get('workbench.browser.favoriteNames', StorageScope.WORKSPACE), undefined);
+		second.removeFavorite(imported);
+		const reopened = store.add(services.createInstance(BrowserFavoritesFeature, editor));
+		assert.deepStrictEqual(reopened.favorites, [shared]);
+		assert.strictEqual(reopened.getFavoriteName(imported), undefined);
+	});
+
 	test('custom names sync across editors, reset and disappear on removal', () => {
 		const services = workbenchInstantiationService(undefined, store);
 		const editor = upcastPartial<BrowserEditor>({ onDidChangeModel: Event.None });
@@ -253,7 +278,7 @@ suite('Browser Start Page', () => {
 		assert.deepStrictEqual({
 			changes,
 			favorites: feature.favorites,
-			stored: instantiationService.get(IStorageService).get('workbench.browser.favorites', StorageScope.WORKSPACE)
+			stored: instantiationService.get(IStorageService).get('workbench.browser.favorites', StorageScope.APPLICATION)
 		}, {
 			changes: [['https://example.com'], ['https://example.com', 'https://github.com'], ['https://github.com']],
 			favorites: ['https://github.com'],

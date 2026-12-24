@@ -93,7 +93,7 @@ class FavoriteIndicator extends Disposable {
 }
 
 /**
- * Workspace-scoped favorites: persists a set of favorite URLs and surfaces
+ * Application-wide favorites: persists a set of favorite URLs and surfaces
  * them as URL bar suggestions plus a toggle button in the picker chrome.
  *
  * Custom names live separately so existing URL lists stay compatible.
@@ -124,13 +124,14 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 		super(editor);
 		this._load();
 		this._loadNames();
+		this._migrateWorkspaceFavorites();
 		this._isFavoriteContext = CONTEXT_BROWSER_URL_IS_FAVORITED.bindTo(contextKeyService);
 
 		this._indicator = this._register(new FavoriteIndicator(instantiationService, this._keybindingService));
 		this._register(this._indicator.onDidClick(() => this.toggleCurrent()));
 
 		this._register(this._storageService.onDidChangeValue(
-			StorageScope.WORKSPACE, BrowserFavoritesFeature.NAMES_KEY, this._store,
+			StorageScope.APPLICATION, BrowserFavoritesFeature.NAMES_KEY, this._store,
 		)(() => {
 			this._loadNames();
 			this._onDidChangeState.fire();
@@ -140,7 +141,7 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 		// Storage notifies all editor groups, including the one that made the change.
 		const storageListenerStore = this._register(new DisposableStore());
 		this._register(this._storageService.onDidChangeValue(
-			StorageScope.WORKSPACE, BrowserFavoritesFeature.STORAGE_KEY, storageListenerStore,
+			StorageScope.APPLICATION, BrowserFavoritesFeature.STORAGE_KEY, storageListenerStore,
 		)(() => {
 			this._load();
 			this._refresh();
@@ -245,7 +246,7 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 	}
 
 	private _loadNames(): void {
-		this._names = this._storageService.getObject<Record<string, string>>(BrowserFavoritesFeature.NAMES_KEY, StorageScope.WORKSPACE) ?? {};
+		this._names = this._storageService.getObject<Record<string, string>>(BrowserFavoritesFeature.NAMES_KEY, StorageScope.APPLICATION) ?? {};
 	}
 
 	getFavoriteName(url: string): string | undefined {
@@ -263,7 +264,7 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 		} else {
 			delete names[url];
 		}
-		this._storageService.store(BrowserFavoritesFeature.NAMES_KEY, names, StorageScope.WORKSPACE, StorageTarget.USER);
+		this._storageService.store(BrowserFavoritesFeature.NAMES_KEY, names, StorageScope.APPLICATION, StorageTarget.USER);
 	}
 
 	addFavorite(url: string): void {
@@ -299,19 +300,49 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 	}
 
 	private _load(): void {
-		const raw = this._storageService.get(BrowserFavoritesFeature.STORAGE_KEY, StorageScope.WORKSPACE);
+		this._urls = this._readUrls(StorageScope.APPLICATION) ?? new Set();
+	}
+
+	private _readUrls(scope: StorageScope): Set<string> | undefined {
+		const raw = this._storageService.get(BrowserFavoritesFeature.STORAGE_KEY, scope);
 		if (!raw) {
-			this._urls = new Set();
-			return;
+			return undefined;
 		}
 		try {
 			const parsed: unknown = JSON.parse(raw);
-			this._urls = new Set(
-				Array.isArray(parsed) ? parsed.filter((u): u is string => typeof u === 'string') : []
-			);
+			return Array.isArray(parsed) ? new Set(parsed.filter((url): url is string => typeof url === 'string')) : undefined;
 		} catch {
-			this._urls = new Set();
+			return undefined;
 		}
+	}
+
+	private _migrateWorkspaceFavorites(): void {
+		const urls = this._readUrls(StorageScope.WORKSPACE);
+		if (!urls) {
+			return;
+		}
+
+		const names = this._storageService.getObject<Record<string, string>>(BrowserFavoritesFeature.NAMES_KEY, StorageScope.WORKSPACE);
+		const previousSize = this._urls.size;
+		let namesChanged = false;
+		for (const url of urls) {
+			this._urls.add(url);
+			const name = names?.[url];
+			if (typeof name === 'string' && name && !this.getFavoriteName(url)) {
+				this._names[url] = name;
+				namesChanged = true;
+			}
+		}
+		if (namesChanged) {
+			this._storageService.store(BrowserFavoritesFeature.NAMES_KEY, this._names, StorageScope.APPLICATION, StorageTarget.USER);
+		}
+		if (this._urls.size !== previousSize) {
+			this._persist();
+		}
+
+		// Consume the old entries once so a removed favorite stays removed on reopen.
+		this._storageService.remove(BrowserFavoritesFeature.STORAGE_KEY, StorageScope.WORKSPACE);
+		this._storageService.remove(BrowserFavoritesFeature.NAMES_KEY, StorageScope.WORKSPACE);
 	}
 
 	private _toggle(url: string): void {
@@ -326,7 +357,7 @@ export class BrowserFavoritesFeature extends BrowserEditorContribution {
 		this._storageService.store(
 			BrowserFavoritesFeature.STORAGE_KEY,
 			JSON.stringify([...this._urls]),
-			StorageScope.WORKSPACE,
+			StorageScope.APPLICATION,
 			StorageTarget.USER,
 		);
 	}

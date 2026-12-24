@@ -8,7 +8,7 @@ import { timeout } from '../../../../../base/common/async.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { CancellationError } from '../../../../../base/common/errors.js';
 import { combinedDisposable, Disposable, DisposableMap, DisposableStore, IDisposable, IReference, markAsSingleton, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { CHAT_WORKING_LOGO_DRAW_PAINT_ORDER, chatWorkingLogoFacePaths, getChatWorkingLogoDrawFrame } from './chatWorkingLogoDraw.js';
+import { CHAT_WORKING_LOGO_DRAW_PAINT_ORDER, ChatWorkingLogoDrawBand, chatWorkingLogoDrawSize, chatWorkingLogoDrawSweepStrokeWidth, chatWorkingLogoDrawViewBox, chatWorkingLogoFaceStrokeWidth, chatWorkingLogoFaces, getChatWorkingLogoDrawFrame } from './chatWorkingLogoDraw.js';
 
 export const chatWorkingLogoAtlasFrameCount = 320;
 const columns = 20;
@@ -304,23 +304,36 @@ export async function createChatWorkingLogoAtlas(targetWindow: Window, options: 
 		if (!context || !tileContext) {
 			throw new Error('Draw atlas requires a 2D canvas context');
 		}
-		const svg = $.SVG<SVGSVGElement>('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: '6 6 84 84', width, height });
+		const svg = $.SVG<SVGSVGElement>('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: chatWorkingLogoDrawViewBox, width, height });
 		svg.style.color = color;
 		if (!svg.style.color) {
 			throw new Error('Draw atlas requires a valid color');
 		}
 		const defs = $.SVG<SVGDefsElement>('defs');
 		const artwork = $.SVG<SVGGElement>('g');
-		const masks: SVGPathElement[] = [];
-		for (const [index, band] of CHAT_WORKING_LOGO_DRAW_PAINT_ORDER.entries()) {
-			const mask = $.SVG<SVGMaskElement>('mask', { id: band, x: '0', y: '0', width: '96', height: '96', maskUnits: 'userSpaceOnUse', 'mask-type': 'alpha' });
-			const maskPath = $.SVG<SVGPathElement>('path', { fill: '#fff', stroke: '#fff', 'stroke-width': '4', 'stroke-linejoin': 'round', transform: 'translate(6 6) scale(0.84)' });
+		const masks = new Map<ChatWorkingLogoDrawBand, SVGPathElement>();
+		for (const band of CHAT_WORKING_LOGO_DRAW_PAINT_ORDER) {
+			const mask = $.SVG<SVGMaskElement>('mask', { id: band, x: '0', y: '0', width: String(chatWorkingLogoDrawSize), height: String(chatWorkingLogoDrawSize), maskUnits: 'userSpaceOnUse', 'mask-type': 'alpha' });
+			const maskPath = $.SVG<SVGPathElement>('path', { fill: 'none', stroke: '#fff', 'stroke-width': String(chatWorkingLogoDrawSweepStrokeWidth), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
 			mask.appendChild(maskPath);
 			defs.appendChild(mask);
-			masks.push(maskPath);
-			artwork.appendChild($.SVG<SVGPathElement>('path', { d: chatWorkingLogoFacePaths[index], fill: 'currentColor', mask: `url(#${band})` }));
+			masks.set(band, maskPath);
+			artwork.appendChild($.SVG<SVGGElement>('g', { mask: `url(#${band})` },
+				...chatWorkingLogoFaces.filter(face => face.band === band).map(face => $.SVG<SVGPathElement>('path', {
+					d: face.d,
+					fill: face.fill,
+					stroke: face.fill,
+					'stroke-width': String(chatWorkingLogoFaceStrokeWidth),
+					'stroke-linejoin': 'round',
+				}))));
 		}
-		const faces = $.SVG<SVGGElement>('g', {}, ...chatWorkingLogoFacePaths.map(d => $.SVG<SVGPathElement>('path', { d, fill: 'currentColor' })));
+		const faces = $.SVG<SVGGElement>('g', {}, ...chatWorkingLogoFaces.map(face => $.SVG<SVGPathElement>('path', {
+			d: face.d,
+			fill: face.fill,
+			stroke: face.fill,
+			'stroke-width': String(chatWorkingLogoFaceStrokeWidth),
+			'stroke-linejoin': 'round',
+		})));
 		svg.append(defs, artwork, faces);
 		const serializer = new XMLSerializer();
 		let previousSvg: string | undefined;
@@ -334,8 +347,8 @@ export async function createChatWorkingLogoAtlas(targetWindow: Window, options: 
 			svg.setAttribute('shape-rendering', frame.assembled ? 'auto' : 'geometricPrecision');
 			artwork.setAttribute('display', frame.assembled ? 'none' : 'inline');
 			faces.setAttribute('display', frame.assembled ? 'inline' : 'none');
-			for (const [bandIndex, band] of CHAT_WORKING_LOGO_DRAW_PAINT_ORDER.entries()) {
-				masks[bandIndex].setAttribute('d', frame.paths[band]);
+			for (const band of CHAT_WORKING_LOGO_DRAW_PAINT_ORDER) {
+				masks.get(band)!.setAttribute('d', frame.paths[band]);
 			}
 			const serialized = serializer.serializeToString(svg);
 			if (serialized !== previousSvg) {

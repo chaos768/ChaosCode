@@ -20,12 +20,12 @@ const styles: readonly IProgressStyle[] = [
 	{
 		animation: ChatProgressAnimation.Draw,
 		name: 'Draw',
-		description: 'Tie the exact VS Code mark with fast parabolic ribbon motion, hold it, then unravel it before a brief rest.',
+		description: 'Tie the ChaosCode mark with fast parabolic ribbon motion, hold it, then unravel it before a brief rest.',
 	},
 	{
 		animation: ChatProgressAnimation.DrawMonochrome,
 		name: 'Draw (Monochrome)',
-		description: 'The same Draw animation, with the grayscale treatment of the VS Code icon in the Agents window.',
+		description: 'The same Draw animation, with the grayscale treatment of the ChaosCode logo in the Agents window.',
 	},
 	{
 		animation: ChatProgressAnimation.DrawMonochromeNoIcon,

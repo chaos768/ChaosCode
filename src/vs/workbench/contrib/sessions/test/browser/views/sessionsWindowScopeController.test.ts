@@ -109,15 +109,16 @@ suite('SessionsWindowScopeController', () => {
 	}
 
 	test('global history releases the fixed project filter and switching back restores it', async () => {
-		const window = createScope({ kind: 'folder', windowFolders: [URI.file('/work/app')] });
-		window.setAgentsMode(true);
-		const filters = window.openView();
-		const key = ChatConfiguration.AgentHistoryScope;
-		for (const scope of ['all', 'workspace']) {
-			await window.configuration.setUserConfiguration(key, scope);
-			window.configuration.onDidChangeConfigurationEmitter.fire({ affectsConfiguration: section => section === key, affectedKeys: new Set([key]), change: { keys: [key], overrides: [] }, source: ConfigurationTarget.USER });
-			assert.strictEqual(window.controller.scopePickFixed.get(), scope === 'workspace');
-			assert.deepStrictEqual(filters.inboxScope.workspace, scope === 'all' ? undefined : SessionsListFilters.toLocalInboxWorkspace(URI.file('/work/app')));
+		for (const key of [ChatConfiguration.AgentHistoryScope, ChatConfiguration.SessionsHistoryScope]) {
+			const window = createScope({ kind: 'folder', windowFolders: [URI.file('/work/app')] });
+			window.setAgentsMode(true);
+			const filters = window.openView();
+			for (const scope of ['all', 'workspace']) {
+				await window.configuration.setUserConfiguration(key, scope);
+				window.configuration.onDidChangeConfigurationEmitter.fire({ affectsConfiguration: section => section === key, affectedKeys: new Set([key]), change: { keys: [key], overrides: [] }, source: ConfigurationTarget.USER });
+				assert.strictEqual(window.controller.scopePickFixed.get(), scope === 'workspace');
+				assert.deepStrictEqual(filters.inboxScope.workspace, scope === 'all' ? undefined : SessionsListFilters.toLocalInboxWorkspace(URI.file('/work/app')));
+			}
 		}
 	});
 

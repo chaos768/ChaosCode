@@ -244,7 +244,8 @@ export class MenuEntryActionViewItem<T extends IMenuEntryActionViewItemOptions =
 		event.preventDefault();
 		event.stopPropagation();
 
-		const commandAction = this._commandAction;
+		// A native browser view can release its mirrored Alt state when the toolbar takes focus.
+		const commandAction = event.altKey && this._menuItemAction.alt?.enabled ? this._menuItemAction.alt : this._commandAction;
 		let actionError: Error | undefined;
 		const actionRunnerListener = this.actionRunner.onDidRun(event => {
 			if (event.action === commandAction) {
@@ -277,11 +278,12 @@ export class MenuEntryActionViewItem<T extends IMenuEntryActionViewItemOptions =
 
 		if (this._menuItemAction.alt) {
 			let isMouseOver = false;
+			let altMouseDown = false;
 
 			const updateAltState = () => {
 				const wantsAltCommand = !!this._menuItemAction.alt?.enabled &&
 					(!this._accessibilityService.isMotionReduced() || isMouseOver) && (
-						this._altKey.keyStatus.altKey ||
+						altMouseDown || this._altKey.keyStatus.altKey ||
 						(this._altKey.keyStatus.shiftKey && isMouseOver)
 					);
 
@@ -295,7 +297,19 @@ export class MenuEntryActionViewItem<T extends IMenuEntryActionViewItemOptions =
 
 			this._register(this._altKey.event(updateAltState));
 
+			// Keep the alternate icon stable during the focus transfer, not beyond the press.
+			this._register(addDisposableListener(container, 'mousedown', event => {
+				altMouseDown = event.altKey;
+				updateAltState();
+			}));
+
+			this._register(addDisposableListener(container, 'mouseup', () => {
+				altMouseDown = false;
+				updateAltState();
+			}));
+
 			this._register(addDisposableListener(container, 'mouseleave', _ => {
+				altMouseDown = false;
 				isMouseOver = false;
 				updateAltState();
 			}));
