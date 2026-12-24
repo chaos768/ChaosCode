@@ -39,10 +39,14 @@ export interface INativeOverlayHost {
 	isOverlayElement(element: Node | null | undefined): boolean;
 	/** A full-viewport container inside the overlay window for popups hosted there. */
 	getOverlayContainer(): HTMLElement | undefined;
+	/** The context view element inside the overlay window, if the overlay is ready. */
+	getContextViewElement(): HTMLElement | undefined;
 	/** Runs a DOM mutation without sending intermediate overlay shapes, so a replacement does not flicker. */
 	runWithoutRefresh(run: () => void): void;
 	/** Shows a context view inside the overlay window, optionally without taking keyboard focus. */
 	showOverlayContextView(delegate: IDelegate, mode?: 'interactive' | 'focus'): { close(): void; setMode?(mode: 'interactive' | 'focus'): void } | undefined;
+	hideContextView(data?: unknown): void;
+	layout(): void;
 }
 
 let nativeOverlayHost: INativeOverlayHost | undefined;

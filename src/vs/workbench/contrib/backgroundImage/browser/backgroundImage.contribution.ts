@@ -39,21 +39,61 @@ export class WorkbenchBackgroundImageContribution extends Disposable implements 
 			}
 		}));
 		this._register(this.themeService.onDidColorThemeChange(() => this.render()));
-		void this.update();
+		this.update();
 	}
 
-	private async update(): Promise<void> {
+	private update(): void {
 		const generation = ++this.updateGeneration;
 		const settings = readBackgroundImageSettings(this.configurationService);
 		if (settings.image !== this.configuredImage) {
-			const image = await this.resolveImage(settings.image);
+			const uri = parseBackgroundImageUri(settings.image);
+			if (uri && isSupportedBackgroundImageUri(uri)) {
+				// Paint a direct image file immediately and verify it asynchronously, so the
+				// background starts loading together with the workbench instead of waiting
+				// for a file service round trip.
+				this.configuredImage = settings.image;
+				this.image = uri;
+				void this.verifyImage(uri, generation);
+			} else {
+				void this.resolveImageAndRender(settings.image, generation);
+				return;
+			}
+		}
+		this.render(settings);
+	}
+
+	private async resolveImageAndRender(value: string, generation: number): Promise<void> {
+		const image = await this.resolveImage(value);
+		if (generation !== this.updateGeneration) {
+			return;
+		}
+		this.configuredImage = value;
+		this.image = image;
+		this.render();
+	}
+
+	private async verifyImage(uri: URI, generation: number): Promise<void> {
+		try {
+			const stat = await this.fileService.resolve(uri);
 			if (generation !== this.updateGeneration) {
 				return;
 			}
-			this.configuredImage = settings.image;
-			this.image = image;
+			if (stat.isDirectory) {
+				const image = pickBackgroundImageFromFolder(stat.children ?? []);
+				if (!image) {
+					this.logService.warn(`[workbench.backgroundImage] No supported image files found in folder: ${uri.fsPath}`);
+				}
+				this.image = image;
+				this.render();
+			}
+		} catch (error) {
+			if (generation !== this.updateGeneration) {
+				return;
+			}
+			this.logService.warn(`[workbench.backgroundImage] Unable to read background image: ${uri.fsPath}`, error);
+			this.image = undefined;
+			this.render();
 		}
-		this.render(settings);
 	}
 
 	private render(settings = readBackgroundImageSettings(this.configurationService)): void {
@@ -101,4 +141,5 @@ export class WorkbenchBackgroundImageContribution extends Disposable implements 
 
 registerBackgroundImageConfiguration();
 registerBackgroundImageActions();
-registerWorkbenchContribution2(WorkbenchBackgroundImageContribution.ID, WorkbenchBackgroundImageContribution, WorkbenchPhase.AfterRestored);
+// Created before the workbench renders so the image layer is part of the first paint.
+registerWorkbenchContribution2(WorkbenchBackgroundImageContribution.ID, WorkbenchBackgroundImageContribution, WorkbenchPhase.BlockRestore);

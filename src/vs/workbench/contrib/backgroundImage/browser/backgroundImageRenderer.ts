@@ -35,6 +35,11 @@ export class WorkbenchBackgroundImageRenderer extends Disposable {
 
 		this.layer = $('.' + WORKBENCH_BACKGROUND_IMAGE_LAYER_CLASS);
 		this.layer.setAttribute('aria-hidden', 'true');
+		// Keep the essential geometry inline so the layer is placed correctly even before the stylesheet is applied.
+		this.layer.style.position = 'fixed';
+		this.layer.style.inset = '0';
+		this.layer.style.zIndex = '2';
+		this.layer.style.pointerEvents = 'none';
 		this.layer.style.display = 'none';
 		container.appendChild(this.layer);
 		this._register(toDisposable(() => this.layer.remove()));

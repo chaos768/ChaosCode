@@ -14,7 +14,7 @@ import { ipcRenderer } from '../../../../base/parts/sandbox/electron-browser/glo
 import type { IContextViewDelegate, IContextViewService, IOpenContextView } from '../../../../platform/contextview/browser/contextView.js';
 import { clearNativeOverlayHost, INativeOverlayAdoption, INativeOverlayAdoptOptions, INativeOverlayHost, NativeOverlayMode } from '../../../../base/browser/nativeOverlayHost.js';
 import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
-import { isEditableElement } from '../../../../base/browser/dom.js';
+import { isEditableElement, registerExternalFocusChecker } from '../../../../base/browser/dom.js';
 import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
 import { IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { InputFocusedContext } from '../../../../platform/contextkey/common/contextkeys.js';
@@ -102,6 +102,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 	private revision = 0;
 	private active = false;
 	private contextViewMode: NativeOverlayMode = 'passive';
+	private collectContextView = false;
 	private suppressHideRefresh = false;
 	private refreshSuspended = 0;
 	private pendingRefresh = false;
@@ -248,6 +249,13 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		}
 		this.child = child;
 		ensureCodeWindow(child, -mainWindow.vscodeWindowId);
+		// The overlay is not part of the registered workbench windows, so report it
+		// as an external focus owner to keep `getActiveDocument`/`getActiveElement`
+		// pointing at the popup content while it owns focus.
+		this.resources.add(registerExternalFocusChecker(() => ({
+			hasFocus: !child.closed && child.document.hasFocus(),
+			window: !child.closed ? child : undefined,
+		})));
 		this.syncZoom();
 		Menu.ensureGlobalStyleSheet(defaultMenuStyles);
 
@@ -274,10 +282,36 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 				}
 				this.inputFocusedKey.set(mainWindow.document.hasFocus() && !!mainWindow.document.activeElement && isEditableElement(mainWindow.document.activeElement));
 			}, 0);
+			// Losing focus to the workbench window keeps the context view alive until its trigger
+			// handles the click; losing focus to anything else dismisses it.
+			mainWindow.setTimeout(() => {
+				if (this.releasing || this.disposed || !this.child || this.child.closed) {
+					return;
+				}
+				if (this.collectContextView && !this.child.document.hasFocus() && !mainWindow.document.hasFocus()) {
+					this.hideContextView();
+				}
+			}, 150);
 		};
+		// A workbench click activates the parent window before the component's focusout
+		// handlers run; keep those handlers from hiding a popup whose trigger is about to
+		// handle the click (and possibly toggle the popup closed instead of reopening it).
+		const onFocusLoss = (e: FocusEvent) => {
+			// Only suppress the real focus loss caused by activating the workbench window;
+			// synthetic focus loss dispatched by the context view host is intentional.
+			if (e.isTrusted && this.collectContextView && !doc.hasFocus() && e.relatedTarget === null) {
+				e.stopImmediatePropagation();
+			}
+		};
+		doc.addEventListener('focusout', onFocusLoss, true);
+		doc.addEventListener('blur', onFocusLoss, true);
 		child.addEventListener('keydown', onKeyDown);
 		doc.addEventListener('focusin', onFocusIn, true);
 		child.addEventListener('blur', onChildBlur);
+		this.resources.add({ dispose: () => {
+			doc.removeEventListener('focusout', onFocusLoss, true);
+			doc.removeEventListener('blur', onFocusLoss, true);
+		} });
 		const injectedStyle = this.injectedStyle = doc.createElement('style');
 		injectedStyle.textContent = overlayCss;
 		injectedStyle.setAttribute('data-chaos-overlay-style', '');
@@ -322,6 +356,15 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		root.addEventListener('animationend', onPopupAnimationEnd, true);
 		root.addEventListener('animationcancel', onPopupAnimationEnd, true);
 		const cancel = () => this.cancel();
+		const onMainPointerDown = () => {
+			// Generic context views close through their own focus/toggle handlers or the
+			// capture-phase click in ContextViewHandler; canceling here would hide a
+			// popup before its trigger's mousedown can toggle it closed.
+			if (this.collectContextView) {
+				return;
+			}
+			this.cancel();
+		};
 		const blurThenRefresh = () => {
 			mainWindow.setTimeout(() => {
 				if (!this.releasing && !this.disposed) {
@@ -329,7 +372,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 				}
 			}, 10);
 		};
-		mainWindow.addEventListener('pointerdown', cancel, true);
+		mainWindow.addEventListener('pointerdown', onMainPointerDown, true);
 		mainWindow.addEventListener('resize', cancel);
 		mainWindow.addEventListener('focus', refreshShape);
 		mainWindow.addEventListener('blur', blurThenRefresh);
@@ -353,7 +396,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 				mainWindow.cancelAnimationFrame(this.shapeFrame);
 				this.shapeFrame = undefined;
 			}
-			mainWindow.removeEventListener('pointerdown', cancel, true);
+			mainWindow.removeEventListener('pointerdown', onMainPointerDown, true);
 			mainWindow.removeEventListener('resize', cancel);
 			mainWindow.removeEventListener('focus', refreshShape);
 			mainWindow.removeEventListener('blur', blurThenRefresh);
@@ -635,6 +678,17 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		for (const element of Array.from(root.querySelectorAll<HTMLElement>(menuSelector))) {
 			this.collectRect(element, regions, seen, viewportWidth, viewportHeight);
 		}
+		if (this.collectContextView) {
+			const viewElement = this.view?.getViewElement();
+			if (viewElement) {
+				this.collectRect(viewElement, regions, seen, viewportWidth, viewportHeight);
+				for (const child of Array.from(viewElement.children)) {
+					if (child instanceof HTMLElement && !child.classList.contains('context-view-block')) {
+						this.collectRect(child, regions, seen, viewportWidth, viewportHeight);
+					}
+				}
+			}
+		}
 		for (const element of Array.from(root.querySelectorAll<HTMLElement>(hoverSelector))) {
 			if (this.collectRect(element, regions, seen, viewportWidth, viewportHeight)) {
 				hasHover = true;
@@ -774,26 +828,28 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 	}
 
 	showContextView(delegate: IContextViewDelegate): IOpenContextView {
-		return this.showContextViewInternal(delegate, 'focus');
+		return this.showContextViewInternal(delegate, 'focus', false);
 	}
 
 	showOverlayContextView(delegate: IDelegate, mode: 'interactive' | 'focus' = 'focus'): { close(): void; setMode(mode: 'interactive' | 'focus'): void } | undefined {
 		if (!this.isReady || !this.view) {
 			return undefined;
 		}
-		return this.showContextViewInternal(delegate, mode);
+		return this.showContextViewInternal(delegate, mode, true);
 	}
 
-	private showContextViewInternal(delegate: IDelegate, mode: 'interactive' | 'focus'): IOpenContextView & { setMode(mode: 'interactive' | 'focus'): void } {
+	private showContextViewInternal(delegate: IDelegate, mode: 'interactive' | 'focus', collectView: boolean): IOpenContextView & { setMode(mode: 'interactive' | 'focus'): void } {
 		const view = this.view!;
 		const revision = this.revision;
 		const menuToken = ++this.menuToken;
 		this.active = mode === 'focus';
 		this.contextViewMode = mode;
+		this.collectContextView = collectView;
 		view.show({ ...delegate, closeAnimation: undefined, onHide: data => {
 			if (this.menuToken === menuToken) {
 				this.active = false;
 				this.contextViewMode = 'passive';
+				this.collectContextView = false;
 				if (!this.suppressHideRefresh) {
 					this.refresh();
 				}
@@ -821,6 +877,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		this.releasing = true;
 		this.active = false;
 		this.contextViewMode = 'passive';
+		this.collectContextView = false;
 		if (this.prewarmTimer !== undefined) {
 			mainWindow.clearTimeout(this.prewarmTimer);
 			this.prewarmTimer = undefined;
