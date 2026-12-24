@@ -16,10 +16,13 @@ import { EditorContextKeys } from '../../../common/editorContextKeys.js';
 import { getHoverAccessibleViewHint, HoverWidget } from '../../../../base/browser/ui/hover/hoverWidget.js';
 import { PositionAffinity } from '../../../common/model.js';
 import { Emitter } from '../../../../base/common/event.js';
+import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { RenderedContentHover } from './contentHoverRendered.js';
 import { getNativeOverlayHost, INativeOverlayAdoption } from '../../../../platform/contextview/browser/nativeOverlayHost.js';
 
 const HORIZONTAL_SCROLLING_BY = 30;
+// The overlay window may not update CSS :hover state reliably, so track pointer geometry instead.
+const OVERLAY_POINTER_PADDING = 2;
 
 export class ContentHoverWidget extends ResizableContentWidget {
 
@@ -31,6 +34,8 @@ export class ContentHoverWidget extends ResizableContentWidget {
 	private _minimumSize: dom.Dimension;
 	private _contentWidth: number | undefined;
 	private _overlayAdoption: INativeOverlayAdoption | undefined;
+	private readonly _overlayPointerListeners = this._register(new DisposableStore());
+	private _overlayPointerInside = false;
 
 	private readonly _hover: HoverWidget = this._register(new HoverWidget(true));
 	private readonly _hoverVisibleKey: IContextKey<boolean>;
@@ -122,12 +127,55 @@ export class ContentHoverWidget extends ResizableContentWidget {
 			mode,
 			offsetElement: fixed ? undefined : editorDomNode ?? undefined,
 		});
+		this._attachOverlayPointerTracking();
 	}
 
 	private _releaseOverlay(): void {
 		const adoption = this._overlayAdoption;
 		this._overlayAdoption = undefined;
+		this._detachOverlayPointerTracking();
 		adoption?.dispose();
+	}
+
+	private _attachOverlayPointerTracking(): void {
+		this._detachOverlayPointerTracking();
+		if (!this.isOverlayHosted) {
+			return;
+		}
+		const element = this._resizableNode.domNode;
+		const win = element.ownerDocument.defaultView;
+		if (!win) {
+			return;
+		}
+		const updateFromEvent = (e: MouseEvent) => {
+			this._overlayPointerInside = this._isPointInsideOverlayWidget(e.clientX, e.clientY);
+		};
+		const clear = () => {
+			this._overlayPointerInside = false;
+		};
+		this._overlayPointerListeners.add(dom.addDisposableListener(win, 'mousemove', updateFromEvent, true));
+		this._overlayPointerListeners.add(dom.addDisposableListener(win, 'pointermove', updateFromEvent, true));
+		this._overlayPointerListeners.add(dom.addDisposableListener(win, 'mouseout', e => {
+			if (!(e as MouseEvent).relatedTarget) {
+				clear();
+			}
+		}, true));
+		this._overlayPointerListeners.add(dom.addDisposableListener(element, 'mouseleave', clear));
+		this._overlayPointerListeners.add(dom.addDisposableListener(element, 'pointerleave', clear));
+		this._overlayPointerListeners.add(dom.addDisposableListener(win.document, 'mouseleave', clear, true));
+	}
+
+	private _detachOverlayPointerTracking(): void {
+		this._overlayPointerListeners.clear();
+		this._overlayPointerInside = false;
+	}
+
+	private _isPointInsideOverlayWidget(clientX: number, clientY: number): boolean {
+		const rect = this._resizableNode.domNode.getBoundingClientRect();
+		return clientX >= rect.left - OVERLAY_POINTER_PADDING
+			&& clientX <= rect.right + OVERLAY_POINTER_PADDING
+			&& clientY >= rect.top - OVERLAY_POINTER_PADDING
+			&& clientY <= rect.bottom + OVERLAY_POINTER_PADDING;
 	}
 
 	public get isOverlayHosted(): boolean {
@@ -137,6 +185,9 @@ export class ContentHoverWidget extends ResizableContentWidget {
 	public isOverlayHovered(): boolean {
 		if (!this.isOverlayHosted) {
 			return false;
+		}
+		if (this._overlayPointerInside) {
+			return true;
 		}
 		try {
 			return this._resizableNode.domNode.matches(':hover');

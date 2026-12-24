@@ -26,6 +26,9 @@ import { isModifierKey, KeyCode } from '../../../../base/common/keyCodes.js';
 import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
 import { isHTMLElement } from '../../../../base/browser/dom.js';
 
+// Minimum grace period to move the pointer into a hover hosted in the native overlay window.
+const MIN_OVERLAY_LEAVE_DELAY = 300;
+
 // sticky hover widget which doesn't disappear on focus out and such
 const _sticky = false
 	// || Boolean("true") // done "weirdly" so that a lint warning prevents you from pushing this
@@ -73,7 +76,7 @@ export class ContentHoverController extends Disposable implements IEditorContrib
 				}
 			}, 0
 		));
-		this._overlayLeaveTimer = this._register(new RunOnceScheduler(() => this._checkOverlayMouseLeave(), 80));
+		this._overlayLeaveTimer = this._register(new RunOnceScheduler(() => this._checkOverlayMouseLeave(), MIN_OVERLAY_LEAVE_DELAY));
 		this._register(_contextMenuService.onDidShowContextMenu(() => {
 			this.hideContentHover();
 			this._ignoreMouseEvents = true;
@@ -101,6 +104,7 @@ export class ContentHoverController extends Disposable implements IEditorContrib
 			sticky: hoverOpts.sticky,
 			hidingDelay: hoverOpts.hidingDelay
 		};
+		this._overlayLeaveTimer.delay = Math.max(this._hoverSettings.hidingDelay, MIN_OVERLAY_LEAVE_DELAY);
 		if (hoverOpts.enabled === 'off') {
 			this._cancelSchedulerAndHide();
 		}
