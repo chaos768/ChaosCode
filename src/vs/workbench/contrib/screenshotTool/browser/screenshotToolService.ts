@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { $, addDisposableListener, EventType, getActiveWindow, getWindow, isHTMLElement, onDidUnregisterWindow, onWillUnregisterWindow } from '../../../../base/browser/dom.js';
+import { $, addDisposableListener, EventType, getActiveWorkbenchWindow, getWindow, getWorkbenchWindow, isHTMLElement, onDidUnregisterWindow, onWillUnregisterWindow } from '../../../../base/browser/dom.js';
 import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
 import { CodeWindow, mainWindow } from '../../../../base/browser/window.js';
 import { DeferredPromise, isThenable, timeout } from '../../../../base/common/async.js';
@@ -170,6 +170,7 @@ export class ScreenshotToolService extends Disposable implements IScreenshotTool
 	}
 
 	async capture(targetWindow: CodeWindow, token = CancellationToken.None): Promise<ScreenshotToolResult> {
+		targetWindow = getWorkbenchWindow(targetWindow);
 		const session = this.startSession(targetWindow);
 		if (!session) {
 			return { kind: 'cancelled', mode: 'none' };
@@ -208,6 +209,7 @@ export class ScreenshotToolService extends Disposable implements IScreenshotTool
 	}
 
 	async captureWindow(targetWindow: CodeWindow, options?: { readonly afterRepaint?: boolean }): Promise<IScreenshotToolImage | undefined> {
+		targetWindow = getWorkbenchWindow(targetWindow);
 		try {
 			return await this.captureWindowArea(targetWindow, undefined, !!options?.afterRepaint);
 		} catch (error) {
@@ -218,7 +220,7 @@ export class ScreenshotToolService extends Disposable implements IScreenshotTool
 
 	async edit(screenshot: IScreenshotToolEditable, surface: ScreenshotToolSurface, name?: string): Promise<IScreenshotToolEdit | undefined> {
 		// The Images Preview opens as a modal editor in the main window, which comes to the front, and focus goes back to a reporter in its own window afterwards.
-		const previousWindow = getActiveWindow();
+		const previousWindow = getActiveWorkbenchWindow();
 		const previousFocus = previousWindow.document.activeElement;
 		const outcome = new DeferredPromise<IScreenshotToolEdit | undefined>();
 		const { data, mimeType } = getScreenshotToolImageData(screenshot.original);
@@ -387,7 +389,7 @@ export class ScreenshotToolService extends Disposable implements IScreenshotTool
 			return undefined;
 		}
 		// Keyboard input, such as Escape to cancel, only reaches the focused window.
-		const previousWindow = getActiveWindow();
+		const previousWindow = getActiveWorkbenchWindow();
 		const previousFocus = new Set([targetWindow.document.activeElement, previousWindow.document.activeElement]);
 		if (previousWindow !== targetWindow) {
 			void this.hostService.focus(targetWindow);

@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { $, getActiveDocument, getActiveWindow } from '../../../../base/browser/dom.js';
+import { $, getWindow } from '../../../../base/browser/dom.js';
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import './media/decorationCssRuleExtractor.css';
 
@@ -51,7 +51,7 @@ export class DecorationCssRuleExtractor extends Disposable {
 	private _getStyleRules(className: string) {
 		// Iterate through all stylesheets and imported stylesheets to find matching rules
 		const rules: CSSStyleRule[] = [];
-		const doc = getActiveDocument();
+		const doc = this._container.ownerDocument;
 		const stylesheets = [...doc.styleSheets];
 
 		// className can be space-separated (e.g., 'ghost-text-decoration syntax-highlighted')
@@ -106,7 +106,7 @@ export class DecorationCssRuleExtractor extends Disposable {
 		let result = this._cssVariableCache.get(variableName);
 		if (result === undefined) {
 			canvas.appendChild(this._container);
-			result = getActiveWindow().getComputedStyle(this._container).getPropertyValue(variableName).trim();
+			result = getWindow(this._container).getComputedStyle(this._container).getPropertyValue(variableName).trim();
 			canvas.removeChild(this._container);
 			this._cssVariableCache.set(variableName, result);
 		}

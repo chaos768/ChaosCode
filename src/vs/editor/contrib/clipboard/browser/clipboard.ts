@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as browser from '../../../../base/browser/browser.js';
-import { getActiveDocument, getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveDocument, getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import * as platform from '../../../../base/common/platform.js';
 import * as nls from '../../../../nls.js';
@@ -295,7 +295,7 @@ if (PasteAction) {
 			}
 
 			logService.trace('registerExecCommandImpl (before triggerPaste)');
-			const triggerPaste = clipboardService.triggerPaste(getActiveWindow().vscodeWindowId);
+			const triggerPaste = clipboardService.triggerPaste(getActiveWorkbenchWindow().vscodeWindowId);
 			if (triggerPaste) {
 				logService.trace('registerExecCommandImpl (triggerPaste defined)');
 				return triggerPaste.then(async () => {
@@ -342,7 +342,7 @@ if (PasteAction) {
 	PasteAction.addImplementation(0, 'generic-dom', (accessor: ServicesAccessor, args: unknown) => {
 		const logService = accessor.get(ILogService);
 		logService.trace('registerExecCommandImpl (addImplementation generic-dom for : paste)');
-		const triggerPaste = accessor.get(IClipboardService).triggerPaste(getActiveWindow().vscodeWindowId);
+		const triggerPaste = accessor.get(IClipboardService).triggerPaste(getActiveWorkbenchWindow().vscodeWindowId);
 		return triggerPaste ?? false;
 	});
 }

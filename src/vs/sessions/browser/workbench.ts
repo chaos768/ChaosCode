@@ -9,7 +9,7 @@ import './media/workbench.css';
 import './media/phoneLayout.css';
 import { Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
 import { Emitter, Event, setGlobalLeakWarningThreshold } from '../../base/common/event.js';
-import { addDisposableGenericMouseDownListener, addDisposableListener, EventType, getActiveDocument, getActiveElement, getClientArea, getWindow, getWindowId, getWindows, IDimension, isAncestorUsingFlowTo, isHTMLElement, size, Dimension, runWhenWindowIdle, scheduleAtNextAnimationFrame } from '../../base/browser/dom.js';
+import { addDisposableGenericMouseDownListener, addDisposableListener, EventType, getActiveDocument, getActiveElement, getClientArea, getWindow, getWindowId, getWindows, hasWindow, IDimension, isAncestorUsingFlowTo, isHTMLElement, size, Dimension, runWhenWindowIdle, scheduleAtNextAnimationFrame } from '../../base/browser/dom.js';
 import { DeferredPromise, RunOnceScheduler } from '../../base/common/async.js';
 import { isFullscreen, onDidChangeFullscreen, isChrome, isFirefox, isSafari } from '../../base/browser/browser.js';
 import { mark } from '../../base/common/performance.js';
@@ -485,10 +485,17 @@ export abstract class Workbench extends Disposable implements IAgentWorkbenchLay
 	private getContainerFromDocument(targetDocument: Document): HTMLElement {
 		if (targetDocument === this.mainContainer.ownerDocument) {
 			return this.mainContainer;
-		} else {
-			// eslint-disable-next-line eslint-js/no-restricted-syntax
-			return targetDocument.body.getElementsByClassName('monaco-workbench')[0] as HTMLElement;
 		}
+
+		const targetWindow = targetDocument.defaultView as CodeWindow | null;
+		if (!targetWindow || !hasWindow(getWindowId(targetWindow))) {
+			// Not a registered workbench window (e.g. a native popup overlay),
+			// fall back to the main container so elements created there can be adopted.
+			return this.mainContainer;
+		}
+
+		// eslint-disable-next-line eslint-js/no-restricted-syntax
+		return targetDocument.body.getElementsByClassName('monaco-workbench')[0] as HTMLElement;
 	}
 
 	private _mainContainerDimension!: IDimension;

@@ -15,7 +15,7 @@ import { IsDevelopmentContext } from '../../../platform/contextkey/common/contex
 import { KeyCode, KeyMod } from '../../../base/common/keyCodes.js';
 import { INativeWorkbenchEnvironmentService } from '../../services/environment/electron-browser/environmentService.js';
 import { URI } from '../../../base/common/uri.js';
-import { getActiveWindow } from '../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../base/browser/dom.js';
 import { IProgressService, ProgressLocation } from '../../../platform/progress/common/progress.js';
 import { IDialogService } from '../../../platform/dialogs/common/dialogs.js';
 import { IStatusbarEntryAccessor, IStatusbarService, StatusbarAlignment } from '../../services/statusbar/browser/statusbar.js';
@@ -45,7 +45,7 @@ export class ToggleDevToolsAction extends Action2 {
 	async run(accessor: ServicesAccessor): Promise<void> {
 		const nativeHostService = accessor.get(INativeHostService);
 
-		return nativeHostService.toggleDevTools({ targetWindowId: getActiveWindow().vscodeWindowId });
+		return nativeHostService.toggleDevTools({ targetWindowId: getActiveWorkbenchWindow().vscodeWindowId });
 	}
 }
 

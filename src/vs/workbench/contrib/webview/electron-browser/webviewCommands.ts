@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as nls from '../../../../nls.js';
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { Categories } from '../../../../platform/action/common/actionCommonCategories.js';
 import { Action2 } from '../../../../platform/actions/common/actions.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
@@ -28,7 +28,7 @@ export class OpenWebviewDeveloperToolsAction extends Action2 {
 		const nativeHostService = accessor.get(INativeHostService);
 
 		// eslint-disable-next-line eslint-js/no-restricted-syntax
-		const iframeWebviewElements = getActiveWindow().document.querySelectorAll('iframe.webview.ready');
+		const iframeWebviewElements = getActiveWorkbenchWindow().document.querySelectorAll('iframe.webview.ready');
 		if (iframeWebviewElements.length) {
 			console.info(nls.localize('iframeWebviewAlert', "Using standard dev tools to debug iframe based webview"));
 			nativeHostService.openDevTools();

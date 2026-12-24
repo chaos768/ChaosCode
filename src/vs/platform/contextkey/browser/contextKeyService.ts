@@ -18,7 +18,7 @@ import { ContextKeyExpression, ContextKeyInfo, ContextKeyValue, IContext, IConte
 import { ServicesAccessor } from '../../instantiation/common/instantiation.js';
 import { InputFocusedContext } from '../common/contextkeys.js';
 import { mainWindow } from '../../../base/browser/window.js';
-import { addDisposableListener, EventType, getActiveWindow, isEditableElement, onDidRegisterWindow, trackFocus } from '../../../base/browser/dom.js';
+import { addDisposableListener, EventType, getActiveWorkbenchWindow, isEditableElement, onDidRegisterWindow, trackFocus } from '../../../base/browser/dom.js';
 
 const KEYBINDING_CONTEXT_ATTR = 'data-keybinding-context';
 
@@ -505,7 +505,7 @@ export class ContextKeyService extends AbstractContextKeyService implements ICon
 				// blur events from the focus tracker are emitted with a
 				// timeout of 0.
 
-				if (getActiveWindow().document === ownerDocument) {
+				if (getActiveWorkbenchWindow().document === ownerDocument) {
 					this.inputFocusedContext.set(activeElementIsInput());
 				}
 

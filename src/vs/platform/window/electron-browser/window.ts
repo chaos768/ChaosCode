@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { getZoomLevel, setZoomFactor, setZoomLevel } from '../../../base/browser/browser.js';
-import { getActiveWindow, getWindows } from '../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow, getWindows } from '../../../base/browser/dom.js';
 import { mainWindow } from '../../../base/browser/window.js';
 import { ISandboxConfiguration } from '../../../base/parts/sandbox/common/sandboxTypes.js';
 import { ISandboxGlobals, ipcRenderer, webFrame } from '../../../base/parts/sandbox/electron-browser/globals.js';
@@ -27,7 +27,7 @@ export function applyZoom(zoomLevel: number, target: ApplyZoomTarget | Window): 
 
 	const targetWindows: Window[] = [];
 	if (target === ApplyZoomTarget.ACTIVE_WINDOW) {
-		targetWindows.push(getActiveWindow());
+		targetWindows.push(getActiveWorkbenchWindow());
 	} else if (target === ApplyZoomTarget.ALL_WINDOWS) {
 		targetWindows.push(...Array.from(getWindows()).map(({ window }) => window));
 	} else {
@@ -57,11 +57,11 @@ function getGlobals(win: Window): ISandboxGlobals | undefined {
 }
 
 export function zoomIn(target: ApplyZoomTarget | Window): void {
-	applyZoom(getZoomLevel(typeof target === 'number' ? getActiveWindow() : target) + 1, target);
+	applyZoom(getZoomLevel(typeof target === 'number' ? getActiveWorkbenchWindow() : target) + 1, target);
 }
 
 export function zoomOut(target: ApplyZoomTarget | Window): void {
-	applyZoom(getZoomLevel(typeof target === 'number' ? getActiveWindow() : target) - 1, target);
+	applyZoom(getZoomLevel(typeof target === 'number' ? getActiveWorkbenchWindow() : target) - 1, target);
 }
 
 //#region Bootstrap Window

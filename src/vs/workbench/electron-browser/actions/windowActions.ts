@@ -27,7 +27,7 @@ import { Categories } from '../../../platform/action/common/actionCommonCategori
 import { KeyCode, KeyMod } from '../../../base/common/keyCodes.js';
 import { KeybindingWeight } from '../../../platform/keybinding/common/keybindingsRegistry.js';
 import { isMacintosh } from '../../../base/common/platform.js';
-import { getActiveWindow } from '../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../base/browser/dom.js';
 import { IOpenedAuxiliaryWindow, IOpenedMainWindow, isOpenedAuxiliaryWindow } from '../../../platform/window/common/window.js';
 import { IsAuxiliaryWindowContext, IsWindowAlwaysOnTopContext } from '../../common/contextkeys.js';
 import { mainWindow } from '../../../base/browser/window.js';
@@ -62,7 +62,7 @@ export class CloseWindowAction extends Action2 {
 	override async run(accessor: ServicesAccessor): Promise<void> {
 		const nativeHostService = accessor.get(INativeHostService);
 
-		return nativeHostService.closeWindow({ targetWindowId: getActiveWindow().vscodeWindowId });
+		return nativeHostService.closeWindow({ targetWindowId: getActiveWorkbenchWindow().vscodeWindowId });
 	}
 }
 
@@ -81,7 +81,7 @@ export class CloseOtherWindowsAction extends Action2 {
 	override async run(accessor: ServicesAccessor): Promise<void> {
 		const nativeHostService = accessor.get(INativeHostService);
 
-		const currentWindowId = getActiveWindow().vscodeWindowId;
+		const currentWindowId = getActiveWorkbenchWindow().vscodeWindowId;
 		const windows = await nativeHostService.getWindows({ includeAuxiliaryWindows: false });
 
 		for (const window of windows) {
@@ -165,7 +165,7 @@ export class ZoomInAction extends BaseZoomAction {
 	}
 
 	override run(accessor: ServicesAccessor): Promise<void> {
-		return super.setZoomLevel(accessor, getZoomLevel(getActiveWindow()) + 1);
+		return super.setZoomLevel(accessor, getZoomLevel(getActiveWorkbenchWindow()) + 1);
 	}
 }
 
@@ -198,7 +198,7 @@ export class ZoomOutAction extends BaseZoomAction {
 	}
 
 	override run(accessor: ServicesAccessor): Promise<void> {
-		return super.setZoomLevel(accessor, getZoomLevel(getActiveWindow()) - 1);
+		return super.setZoomLevel(accessor, getZoomLevel(getActiveWorkbenchWindow()) - 1);
 	}
 }
 
@@ -258,7 +258,7 @@ abstract class BaseSwitchWindow extends Action2 {
 		const languageService = accessor.get(ILanguageService);
 		const nativeHostService = accessor.get(INativeHostService);
 
-		const currentWindowId = getActiveWindow().vscodeWindowId;
+		const currentWindowId = getActiveWorkbenchWindow().vscodeWindowId;
 
 		const windows = await nativeHostService.getWindows({ includeAuxiliaryWindows: true });
 
@@ -428,7 +428,7 @@ export class FocusWindowAction extends Action2 {
 		// while another app owns OS focus). This makes it usable as the first step of a `runCommands`
 		// chain that reveals the window before running a command which surfaces UI in it (e.g. Quick
 		// Open).
-		await hostService.focus(getActiveWindow(), { mode: FocusMode.Force });
+		await hostService.focus(getActiveWorkbenchWindow(), { mode: FocusMode.Force });
 	}
 }
 
@@ -504,7 +504,7 @@ export class ToggleWindowAlwaysOnTopAction extends Action2 {
 	override async run(accessor: ServicesAccessor): Promise<void> {
 		const nativeHostService = accessor.get(INativeHostService);
 
-		return nativeHostService.toggleWindowAlwaysOnTop({ targetWindowId: getActiveWindow().vscodeWindowId });
+		return nativeHostService.toggleWindowAlwaysOnTop({ targetWindowId: getActiveWorkbenchWindow().vscodeWindowId });
 	}
 }
 
@@ -529,7 +529,7 @@ export class EnableWindowAlwaysOnTopAction extends Action2 {
 	override async run(accessor: ServicesAccessor): Promise<void> {
 		const nativeHostService = accessor.get(INativeHostService);
 
-		return nativeHostService.setWindowAlwaysOnTop(true, { targetWindowId: getActiveWindow().vscodeWindowId });
+		return nativeHostService.setWindowAlwaysOnTop(true, { targetWindowId: getActiveWorkbenchWindow().vscodeWindowId });
 	}
 }
 
@@ -560,6 +560,6 @@ export class DisableWindowAlwaysOnTopAction extends Action2 {
 	override async run(accessor: ServicesAccessor): Promise<void> {
 		const nativeHostService = accessor.get(INativeHostService);
 
-		return nativeHostService.setWindowAlwaysOnTop(false, { targetWindowId: getActiveWindow().vscodeWindowId });
+		return nativeHostService.setWindowAlwaysOnTop(false, { targetWindowId: getActiveWorkbenchWindow().vscodeWindowId });
 	}
 }

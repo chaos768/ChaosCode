@@ -116,7 +116,7 @@ export class ContextMenuService implements IContextMenuService {
 	}
 
 	showContextMenu(delegate: IContextMenuDelegate | IContextMenuMenuDelegate): void {
-		const targetWindow = dom.getActiveWindow();
+		const targetWindow = dom.getActiveWorkbenchWindow();
 		if (this.pageMenu) {
 			if (this.overlay && targetWindow === mainWindow) {
 				this.overlay.open(() => this.styledMenu!.showContextMenu(delegate), () => this.pageMenu!.showContextMenu(delegate));
@@ -166,7 +166,8 @@ export class NativeContextMenuService extends Disposable implements IContextMenu
 			});
 
 			const anchor = delegate.getAnchor();
-			const targetWindow = dom.isHTMLElement(anchor) ? dom.getWindow(anchor) : anchor instanceof StandardMouseEvent ? dom.getWindow(anchor.browserEvent) : dom.getActiveWindow();
+			const anchorWindow = dom.isHTMLElement(anchor) ? dom.getWindow(anchor) : anchor instanceof StandardMouseEvent ? dom.getWindow(anchor.browserEvent) : undefined;
+			const targetWindow = anchorWindow ? dom.getWorkbenchWindow(anchorWindow) : dom.getActiveWorkbenchWindow();
 			const entryIndexes: number[] = [];
 			const menu = this.createMenu(delegate, actions, onHide, targetWindow, undefined, entryIndexes);
 

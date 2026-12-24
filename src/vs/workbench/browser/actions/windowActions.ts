@@ -34,7 +34,7 @@ import { CommandsRegistry } from '../../../platform/commands/common/commands.js'
 import { IConfigurationService } from '../../../platform/configuration/common/configuration.js';
 import { ServicesAccessor } from '../../../platform/instantiation/common/instantiation.js';
 import { isFolderBackupInfo, isWorkspaceBackupInfo } from '../../../platform/backup/common/backup.js';
-import { getActiveElement, getActiveWindow, isHTMLElement } from '../../../base/browser/dom.js';
+import { getActiveElement, getActiveWorkbenchWindow, isHTMLElement } from '../../../base/browser/dom.js';
 import { IWorkbenchEnvironmentService } from '../../services/environment/common/environmentService.js';
 import { isEqual } from '../../../base/common/resources.js';
 
@@ -121,7 +121,7 @@ abstract class BaseOpenRecentAction extends Action2 {
 		}
 
 		// Identify all folders and workspaces opened in main windows
-		const activeWindowId = getActiveWindow().vscodeWindowId;
+		const activeWindowId = getActiveWorkbenchWindow().vscodeWindowId;
 		const openedInWindows = new ResourceMap<{ isActive: boolean }>();
 		for (const window of mainWindows) {
 			const isActive = window.id === activeWindowId;
@@ -364,7 +364,7 @@ class ToggleFullScreenAction extends Action2 {
 	override run(accessor: ServicesAccessor): Promise<void> {
 		const hostService = accessor.get(IHostService);
 
-		return hostService.toggleFullScreen(getActiveWindow());
+		return hostService.toggleFullScreen(getActiveWorkbenchWindow());
 	}
 }
 

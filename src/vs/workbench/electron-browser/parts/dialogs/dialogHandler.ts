@@ -8,7 +8,7 @@ import { IClipboardService } from '../../../../platform/clipboard/common/clipboa
 import { AbstractDialogHandler, IConfirmation, IConfirmationResult, IPrompt, IAsyncPromptResult } from '../../../../platform/dialogs/common/dialogs.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { INativeHostService } from '../../../../platform/native/common/native.js';
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { renderAsPlaintext } from '../../../../base/browser/markdownRenderer.js';
 import { IMarkdownString } from '../../../../base/common/htmlContent.js';
 
@@ -45,7 +45,7 @@ export class NativeDialogHandler extends AbstractDialogHandler {
 			cancelId: prompt.cancelButton ? buttons.length - 1 : -1 /* Disabled */,
 			checkboxLabel: prompt.checkbox?.label,
 			checkboxChecked: prompt.checkbox?.checked,
-			targetWindowId: getActiveWindow().vscodeWindowId
+			targetWindowId: getActiveWorkbenchWindow().vscodeWindowId
 		});
 
 		return this.getPromptResult(prompt, response, checkboxChecked);
@@ -65,7 +65,7 @@ export class NativeDialogHandler extends AbstractDialogHandler {
 			cancelId: buttons.length - 1,
 			checkboxLabel: confirmation.checkbox?.label,
 			checkboxChecked: confirmation.checkbox?.checked,
-			targetWindowId: getActiveWindow().vscodeWindowId
+			targetWindowId: getActiveWorkbenchWindow().vscodeWindowId
 		});
 
 		return { confirmed: response === 0, checkboxChecked };
@@ -84,7 +84,7 @@ export class NativeDialogHandler extends AbstractDialogHandler {
 				localize({ key: 'copy', comment: ['&& denotes a mnemonic'] }, "&&Copy"),
 				localize('okButton', "OK")
 			],
-			targetWindowId: getActiveWindow().vscodeWindowId
+			targetWindowId: getActiveWorkbenchWindow().vscodeWindowId
 		});
 
 		if (response === 0) {

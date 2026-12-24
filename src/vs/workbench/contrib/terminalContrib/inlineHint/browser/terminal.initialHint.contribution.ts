@@ -377,7 +377,7 @@ class TerminalInitialHintWidget extends Disposable {
 
 			this._toDispose.add(dom.addDisposableListener(this._domNode, dom.EventType.CONTEXT_MENU, (e) => {
 				this._contextMenuService.showContextMenu({
-					getAnchor: () => { return new StandardMouseEvent(dom.getActiveWindow(), e); },
+					getAnchor: () => { return new StandardMouseEvent(dom.getActiveWorkbenchWindow(), e); },
 					getActions: () => {
 						return [{
 							id: 'workench.action.disableTerminalInitialHint',

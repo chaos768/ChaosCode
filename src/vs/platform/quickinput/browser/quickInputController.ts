@@ -1108,7 +1108,7 @@ export class QuickInputController extends Disposable {
 			} else if (this.controller?.anchor) {
 				const target = this.controller.anchor as HTMLElement | IAnchor;
 				const isElement = dom.isHTMLElement(target);
-				const anchorWindow = isElement ? dom.getWindow(target) : dom.getActiveWindow();
+				const anchorWindow = isElement ? dom.getWindow(target) : dom.getActiveWorkbenchWindow();
 				const container = this.layoutService.getContainer(anchorWindow).getBoundingClientRect();
 				const verticalPadding = 6 + 26 + 16; // Accounts for input box and padding
 

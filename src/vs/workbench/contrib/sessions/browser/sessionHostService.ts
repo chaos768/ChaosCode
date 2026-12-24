@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow, hasWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow, hasWindow } from '../../../../base/browser/dom.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { derivedObservableWithCache, IObservable, IReader, recomputeInitiallyAndOnChange, observableValue } from '../../../../base/common/observable.js';
 import { isEqual } from '../../../../base/common/resources.js';
@@ -90,7 +90,7 @@ export class SessionHostService extends Disposable implements ISessionHostServic
 export class FocusedSessionHostService extends Disposable implements IFocusedSessionHostService {
 	declare readonly _serviceBrand: undefined;
 
-	private readonly _focusedWindowId = observableValue<number>(this, getActiveWindow().vscodeWindowId);
+	private readonly _focusedWindowId = observableValue<number>(this, getActiveWorkbenchWindow().vscodeWindowId);
 	readonly focusedHost: IObservable<ISessionHost>;
 
 	constructor(
@@ -124,7 +124,7 @@ export class FocusedSessionHostService extends Disposable implements IFocusedSes
 		if (!this._hostService.hasFocus) {
 			return this.focusedHost.get();
 		}
-		const host = this._sessionHostService.getHostOfWindow(getActiveWindow().vscodeWindowId) ?? getMainWindowHost(this._sessionHostService);
+		const host = this._sessionHostService.getHostOfWindow(getActiveWorkbenchWindow().vscodeWindowId) ?? getMainWindowHost(this._sessionHostService);
 		return this._loadingFallback(host, this.focusedHost.get(), undefined);
 	}
 }

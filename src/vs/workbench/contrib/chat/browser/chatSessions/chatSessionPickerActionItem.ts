@@ -7,7 +7,7 @@ import './media/chatSessionPickerActionItem.css';
 import { IAction } from '../../../../../base/common/actions.js';
 import { Event } from '../../../../../base/common/event.js';
 import * as dom from '../../../../../base/browser/dom.js';
-import { getActiveWindow } from '../../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../../base/browser/dom.js';
 import { IActionWidgetService } from '../../../../../platform/actionWidget/browser/actionWidget.js';
 import { IActionWidgetDropdownAction, IActionWidgetDropdownOptions } from '../../../../../platform/actionWidget/browser/actionWidgetDropdown.js';
 import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
@@ -229,7 +229,7 @@ export class ChatSessionPickerActionItem extends ActionWidgetDropdownActionViewI
 	 * Falls back to the overflow anchor if this element is not in the DOM.
 	 */
 	private _getAnchorElement(): HTMLElement {
-		if (this.element && getActiveWindow().document.contains(this.element)) {
+		if (this.element && getActiveWorkbenchWindow().document.contains(this.element)) {
 			return this.element;
 		}
 		return this._pickerOptions?.getOverflowAnchor?.() ?? this.element!;

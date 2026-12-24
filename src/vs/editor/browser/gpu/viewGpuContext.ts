@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as nls from '../../../nls.js';
-import { addDisposableListener, getActiveWindow } from '../../../base/browser/dom.js';
+import { addDisposableListener, getActiveWorkbenchWindow } from '../../../base/browser/dom.js';
 import { createFastDomNode, type FastDomNode } from '../../../base/browser/fastDomNode.js';
 import { Color } from '../../../base/common/color.js';
 import { BugIndicatingError } from '../../../base/common/errors.js';
@@ -120,9 +120,9 @@ export class ViewGpuContext extends Disposable {
 			});
 		}
 
-		const dprObs = observableValue(this, getActiveWindow().devicePixelRatio);
-		this._register(addDisposableListener(getActiveWindow(), 'resize', () => {
-			dprObs.set(getActiveWindow().devicePixelRatio, undefined);
+		const dprObs = observableValue(this, getActiveWorkbenchWindow().devicePixelRatio);
+		this._register(addDisposableListener(getActiveWorkbenchWindow(), 'resize', () => {
+			dprObs.set(getActiveWorkbenchWindow().devicePixelRatio, undefined);
 		}));
 		this.devicePixelRatio = dprObs;
 		this._register(runOnChange(this.devicePixelRatio, () => ViewGpuContext._atlas?.clear()));
@@ -136,7 +136,7 @@ export class ViewGpuContext extends Disposable {
 		const canvasDevicePixelDimensions = observableValue(this, { width: this.canvas.domNode.width, height: this.canvas.domNode.height });
 		this._register(observeDevicePixelDimensions(
 			this.canvas.domNode,
-			getActiveWindow(),
+			getActiveWorkbenchWindow(),
 			(width, height) => {
 				this.canvas.domNode.width = width;
 				this.canvas.domNode.height = height;

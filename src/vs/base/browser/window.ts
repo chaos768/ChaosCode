@@ -27,5 +27,7 @@ export function isAuxiliaryWindow(obj: Window): obj is CodeWindow {
 
 	const candidate = obj as CodeWindow | undefined;
 
-	return typeof candidate?.vscodeWindowId === 'number';
+	// Only registered auxiliary windows have a positive window id. Native popup
+	// overlays use a negative id pointing at their host workbench window.
+	return typeof candidate?.vscodeWindowId === 'number' && candidate.vscodeWindowId > 0;
 }

@@ -33,7 +33,7 @@ import { IKeybindingRule, KeybindingWeight } from '../../../../platform/keybindi
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { Categories } from '../../../../platform/action/common/actionCommonCategories.js';
 import { ActiveEditorAvailableEditorIdsContext, ActiveEditorCannotCloseContext, ActiveEditorContext, ActiveEditorGroupEmptyContext, AuxiliaryBarVisibleContext, ChordRepeatContext, EditorPartMaximizedEditorGroupContext, EditorPartMultipleEditorGroupsContext, InAutomationContext, IsAuxiliaryWindowFocusedContext, MultipleEditorGroupsContext, SideBarVisibleContext } from '../../../common/contextkeys.js';
-import { getActiveDocument } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { ICommandActionTitle } from '../../../../platform/action/common/action.js';
 import { IProgressService, ProgressLocation } from '../../../../platform/progress/common/progress.js';
 import { resolveCommandsContext } from './editorCommandsContext.js';
@@ -2493,7 +2493,7 @@ abstract class AbstractCreateEditorGroupAction extends Action2 {
 		// of an editor having keyboard focus in an inactive editor group
 		// (see https://github.com/microsoft/vscode/issues/189256)
 
-		const activeDocument = getActiveDocument();
+		const activeDocument = getActiveWorkbenchWindow().document;
 		const focusNewGroup = layoutService.hasFocus(Parts.EDITOR_PART) || activeDocument.activeElement === activeDocument.body;
 
 		const group = editorGroupService.addGroup(editorGroupService.activeGroup, this.direction);

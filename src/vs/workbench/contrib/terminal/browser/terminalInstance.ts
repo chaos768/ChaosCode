@@ -1402,7 +1402,7 @@ export class TerminalInstance extends Disposable implements ITerminalInstance {
 		if (!this.xterm) {
 			return;
 		}
-		if (force || !dom.getActiveWindow().getSelection()?.toString()) {
+		if (force || !dom.getActiveWorkbenchWindow().getSelection()?.toString()) {
 			this.xterm.raw.focus();
 			this._onDidRequestFocus.fire();
 		}
@@ -1855,7 +1855,7 @@ export class TerminalInstance extends Disposable implements ITerminalInstance {
 		}
 		let retries = 0;
 		return new Promise<void>(r => {
-			const interval = dom.disposableWindowInterval(dom.getActiveWindow().window, () => {
+			const interval = dom.disposableWindowInterval(dom.getActiveWorkbenchWindow().window, () => {
 				if (this._latestXtermWriteData === this._latestXtermParseData || ++retries === 5) {
 					interval.dispose();
 					r();
@@ -2621,7 +2621,7 @@ export class TerminalInstance extends Disposable implements ITerminalInstance {
 		if (event.which === 3) {
 			// Shift click forces the context menu
 			if (event.shiftKey) {
-				openContextMenu(dom.getActiveWindow(), event, this, contextMenu, this._contextMenuService);
+				openContextMenu(dom.getActiveWorkbenchWindow(), event, this, contextMenu, this._contextMenuService);
 				return;
 			}
 

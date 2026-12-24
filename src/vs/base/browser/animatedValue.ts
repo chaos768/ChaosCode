@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow } from './dom.js';
+import { getActiveWorkbenchWindow } from './dom.js';
 import { IReader, observableSignal } from '../common/observable.js';
 
 export interface IAnimatedValue {
@@ -126,7 +126,7 @@ export class AnimationFrameScheduler {
 		this._counter.read(reader);
 		if (!this._isScheduled) {
 			this._isScheduled = true;
-			getActiveWindow().requestAnimationFrame(() => {
+			getActiveWorkbenchWindow().requestAnimationFrame(() => {
 				this._isScheduled = false;
 				this._update();
 			});

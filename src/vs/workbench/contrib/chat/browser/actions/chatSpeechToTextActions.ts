@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow, getWindow } from '../../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow, getWindow } from '../../../../../base/browser/dom.js';
 import { ICodeEditor } from '../../../../../editor/browser/editorBrowser.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
@@ -99,7 +99,7 @@ export async function runDictationShortcut(
 			return;
 	}
 
-	const window = getWindow(editor.getDomNode()) ?? getActiveWindow();
+	const window = getWindow(editor.getDomNode()) ?? getActiveWorkbenchWindow();
 
 	// The first-run card is informational and must not delay recording.
 	context.onboardingService?.showIfNeeded();
@@ -283,7 +283,7 @@ class HoldToSpeechToTextAction extends Action2 {
 			return;
 		}
 
-		const window = getWindow(widget.domNode) ?? getActiveWindow();
+		const window = getWindow(widget.domNode) ?? getActiveWorkbenchWindow();
 		const heldFrom = Date.now();
 		await startDictation(speechService, widget.inputEditor, window, accessor.get(ILogService));
 

@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow, getWindowId } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow, getWindowId } from '../../../../base/browser/dom.js';
 import { structuralEquals } from '../../../../base/common/equals.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { derivedOpts, IObservable, IReader, observableSignalFromEvent } from '../../../../base/common/observable.js';
@@ -97,7 +97,7 @@ export class OpenSessionLinkOpenerContribution extends Disposable implements IWo
 			return undefined;
 		}
 		// A page such as a canvas has focus outside the workbench, so it names its window.
-		return getChatWindowLinkSource(this._chatWindowService.getWindow(options.sourceWindowId ?? getWindowId(getActiveWindow())));
+		return getChatWindowLinkSource(this._chatWindowService.getWindow(options.sourceWindowId ?? getWindowId(getActiveWorkbenchWindow())));
 	}
 
 	private async _open(resource: URI | string, openToSide: boolean, source: IChatWindowLinkSource | undefined): Promise<boolean> {

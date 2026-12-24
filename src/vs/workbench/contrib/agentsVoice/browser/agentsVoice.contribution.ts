@@ -47,7 +47,7 @@ import {
 import { Codicon } from '../../../../base/common/codicons.js';
 import { ChatContextKeys } from '../../chat/common/actions/chatContextKeys.js';
 import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { ChatAgentLocation } from '../../chat/common/constants.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { CONFIGURE_VOICE_INSTRUCTIONS_ACTION_ID } from '../../chat/browser/actions/configureVoiceInstructionsAction.js';
@@ -262,7 +262,7 @@ registerAction2(class extends Action2 {
 		const voiceController = accessor.get(IVoiceSessionController);
 		const keybindingService = accessor.get(IKeybindingService);
 		const handsFree = accessor.get(IConfigurationService).getValue<boolean>('agents.voice.handsFree') === true;
-		const activeWindow = getActiveWindow();
+		const activeWindow = getActiveWorkbenchWindow();
 		voiceController.setActiveWindow(activeWindow);
 
 		// Capture hold-mode FIRST, synchronously, before any `await`. The
@@ -584,7 +584,7 @@ registerAction2(class extends Action2 {
 
 		// Auto-connect on first PTT press
 		if (!voiceController.isConnected.get() && !voiceController.isConnecting.get()) {
-			await voiceController.connect(getActiveWindow());
+			await voiceController.connect(getActiveWorkbenchWindow());
 		}
 		if (!voiceController.isConnected.get()) {
 			return;

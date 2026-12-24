@@ -26,7 +26,7 @@ import { ICommandService } from '../../../../platform/commands/common/commands.j
 import { ICodeEditorService } from '../../../../editor/browser/services/codeEditorService.js';
 import { IEditorService } from '../../editor/common/editorService.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { IRemoteAgentService } from '../../remote/common/remoteAgentService.js';
 
 export class FileDialogService extends AbstractFileDialogService implements IFileDialogService {
@@ -156,7 +156,7 @@ export class FileDialogService extends AbstractFileDialogService implements IFil
 			buttonLabel: typeof options.saveLabel === 'string' ? options.saveLabel : options.saveLabel?.withMnemonic,
 			filters: options.filters,
 			title: options.title,
-			targetWindowId: getActiveWindow().vscodeWindowId
+			targetWindowId: getActiveWorkbenchWindow().vscodeWindowId
 		};
 	}
 
@@ -191,7 +191,7 @@ export class FileDialogService extends AbstractFileDialogService implements IFil
 			buttonLabel: typeof options.openLabel === 'string' ? options.openLabel : options.openLabel?.withMnemonic,
 			filters: options.filters,
 			properties: [],
-			targetWindowId: getActiveWindow().vscodeWindowId
+			targetWindowId: getActiveWorkbenchWindow().vscodeWindowId
 		};
 
 		newOptions.properties.push('createDirectory');

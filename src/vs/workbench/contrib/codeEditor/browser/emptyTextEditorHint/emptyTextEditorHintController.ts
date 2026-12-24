@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { $, addDisposableListener, getActiveWindow } from '../../../../../base/browser/dom.js';
+import { $, addDisposableListener, getActiveWorkbenchWindow } from '../../../../../base/browser/dom.js';
 import { IContentActionHandler, renderFormattedText } from '../../../../../base/browser/formattedTextRenderer.js';
 import { StandardMouseEvent } from '../../../../../base/browser/mouseEvent.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
@@ -328,7 +328,7 @@ export class EmptyTextEditorHintContentWidget extends Disposable implements ICon
 		}
 
 		this.contextMenuService.showContextMenu({
-			getAnchor: () => { return new StandardMouseEvent(getActiveWindow(), e); },
+			getAnchor: () => { return new StandardMouseEvent(getActiveWorkbenchWindow(), e); },
 			getActions: () => {
 				return [{
 					id: 'workench.action.disableEmptyEditorHint',

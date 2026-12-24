@@ -17,7 +17,7 @@ export function captureSideChatSelection(widget: IChatWidget | undefined): IChat
 	if (!widget) {
 		return undefined;
 	}
-	const nativeSelection = dom.getActiveWindow().getSelection();
+	const nativeSelection = dom.getActiveWorkbenchWindow().getSelection();
 	const selectedText = nativeSelection?.toString();
 	if (!nativeSelection || !selectedText || !selectedText.trim()) {
 		return undefined;

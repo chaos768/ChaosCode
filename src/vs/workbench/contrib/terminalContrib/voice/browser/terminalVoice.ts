@@ -19,7 +19,7 @@ import { ChatSpeechToTextState, IChatSpeechToTextService } from '../../../chat/b
 import { getDictationPreparingLabel } from '../../../chat/browser/speechToText/dictationDownloadRing.js';
 import type { IMarker, IDecoration } from '@xterm/xterm';
 import { alert } from '../../../../../base/browser/ui/aria/aria.js';
-import { addDisposableListener, EventType, getActiveWindow } from '../../../../../base/browser/dom.js';
+import { addDisposableListener, EventType, getActiveWorkbenchWindow } from '../../../../../base/browser/dom.js';
 import { getDefaultHoverDelegate } from '../../../../../base/browser/ui/hover/hoverDelegateFactory.js';
 import { IHoverService } from '../../../../../platform/hover/browser/hover.js';
 import { IKeybindingService } from '../../../../../platform/keybinding/common/keybinding.js';
@@ -292,7 +292,7 @@ export class TerminalVoiceSession extends Disposable {
 		}));
 
 		try {
-			await service.start(getActiveWindow(), 'terminal');
+			await service.start(getActiveWorkbenchWindow(), 'terminal');
 		} catch {
 			// Microphone acquisition/connection failure is surfaced by the service.
 			this.stop();

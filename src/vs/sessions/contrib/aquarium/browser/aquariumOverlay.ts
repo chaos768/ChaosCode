@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { $, addDisposableGenericMouseDownListener, addDisposableGenericMouseMoveListener, addDisposableListener, EventType, getActiveWindow, getWindow, scheduleAtNextAnimationFrame } from '../../../../base/browser/dom.js';
+import { $, addDisposableGenericMouseDownListener, addDisposableGenericMouseMoveListener, addDisposableListener, EventType, getActiveWorkbenchWindow, getWindow, getWorkbenchWindow, scheduleAtNextAnimationFrame } from '../../../../base/browser/dom.js';
 import { createInstantHoverDelegate } from '../../../../base/browser/ui/hover/hoverDelegateFactory.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { Codicon } from '../../../../base/common/codicons.js';
@@ -315,7 +315,7 @@ export class AquariumService extends Disposable implements IAquariumService {
 			&& this._actionVisible.get()
 			&& !this.accessibilityService.isMotionReduced()
 			&& this.hostService.hasFocus
-			&& getWindow(mount.button) === getActiveWindow();
+			&& getWorkbenchWindow(getWindow(mount.button)) === getActiveWorkbenchWindow();
 	}
 
 	/**

@@ -7,7 +7,7 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { Gesture } from '../../../../../base/browser/touch.js';
 import '../../../../../base/browser/ui/segmentedIconToggle/segmentedIconToggle.css';
 import './media/voiceInputMode.css';
-import { getActiveWindow, getWindow } from '../../../../../base/browser/dom.js';
+import { getActiveWindow, getActiveWorkbenchWindow, getWindow, getWorkbenchWindow } from '../../../../../base/browser/dom.js';
 import { getDefaultHoverDelegate } from '../../../../../base/browser/ui/hover/hoverDelegateFactory.js';
 import { BaseActionViewItem } from '../../../../../base/browser/ui/actionbar/actionViewItems.js';
 import { IAction } from '../../../../../base/common/actions.js';
@@ -159,7 +159,7 @@ export class ChatVoiceInputModeToggleListenAction extends Action2 {
 			await retargetVoiceToInput(undefined, accessor.get(ICommandService), controller);
 			// Auto-connect on the first hold so users can start talking with one shortcut.
 			if (!controller.isConnected.get() && !controller.isConnecting.get()) {
-				await controller.connect(win);
+				await controller.connect(getActiveWorkbenchWindow());
 			}
 			if (keyReleased) {
 				// The shortcut was released while the connection was still being
@@ -811,7 +811,7 @@ export class VoiceInputModeActionViewItem extends BaseActionViewItem {
 			return;
 		}
 		const widget = (this._context as IChatExecuteActionContext | undefined)?.widget;
-		const targetWindow = getWindow(this._voiceCell);
+		const targetWindow = getWorkbenchWindow(getWindow(this._voiceCell));
 		if (!await retargetVoiceToInput(widget, this.commandService, controller)) {
 			return;
 		}

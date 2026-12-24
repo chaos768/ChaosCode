@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { Color } from '../../../../base/common/color.js';
 import { BugIndicatingError } from '../../../../base/common/errors.js';
 import { Emitter } from '../../../../base/common/event.js';
@@ -160,7 +160,7 @@ export class ViewportRenderStrategy extends BaseRenderStrategy {
 		if (this._store.isDisposed) {
 			return false;
 		}
-		const dpr = getActiveWindow().devicePixelRatio;
+		const dpr = getActiveWorkbenchWindow().devicePixelRatio;
 		this._scrollOffsetValueBuffer[0] = (e?.scrollLeft ?? this._context.viewLayout.getCurrentScrollLeft()) * dpr;
 		this._scrollOffsetValueBuffer[1] = (e?.scrollTop ?? this._context.viewLayout.getCurrentScrollTop()) * dpr;
 		this._device.queue.writeBuffer(this._scrollOffsetBindBuffer, 0, this._scrollOffsetValueBuffer as Float32Array<ArrayBuffer>);
@@ -226,7 +226,7 @@ export class ViewportRenderStrategy extends BaseRenderStrategy {
 
 		let tokens: IViewLineTokens;
 
-		const dpr = getActiveWindow().devicePixelRatio;
+		const dpr = getActiveWorkbenchWindow().devicePixelRatio;
 		let contentSegmenter: IContentSegmenter;
 
 		if (!this._scrollInitialized) {

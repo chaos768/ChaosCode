@@ -334,7 +334,7 @@ export function registerChatCopyActions() {
 
 			// If there is a text selection, and focus is inside the widget, copy the selected text.
 			// Otherwise, context menu with no selection -> copy the full item
-			const nativeSelection = dom.getActiveWindow().getSelection();
+			const nativeSelection = dom.getActiveWorkbenchWindow().getSelection();
 			const selectedText = nativeSelection?.toString();
 			if (widget && selectedText && selectedText.length > 0 && dom.isAncestor(dom.getActiveElement(), widget.domNode)) {
 				await clipboardService.writeText(selectedText);
@@ -422,7 +422,7 @@ export function registerChatCopyActions() {
 
 			// If there is a selection, and focus is inside the widget, extract the inner KaTeX element.
 			const activeElement = dom.getActiveElement();
-			const nativeSelection = dom.getActiveWindow().getSelection();
+			const nativeSelection = dom.getActiveWorkbenchWindow().getSelection();
 			if (widget && nativeSelection && nativeSelection.rangeCount > 0 && dom.isAncestor(activeElement, widget.domNode)) {
 				const range = nativeSelection.getRangeAt(0);
 				selectedElement = range.commonAncestorContainer;

@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow, isAncestorOfActiveElement, trackFocus } from '../../../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow, isAncestorOfActiveElement, trackFocus } from '../../../../../../base/browser/dom.js';
 import { Disposable, DisposableMap, DisposableStore, IDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
 
 /**
@@ -59,7 +59,7 @@ export function trackChatInputRecency(surface: IChatInputSurface): IDisposable {
  * from the input than that it is usable.
  */
 export function pickActiveChatInput<T extends IChatInputSurface>(surfaces: Iterable<T>, isEligible?: (surface: T) => boolean): T | undefined {
-	const activeDocument = getActiveWindow().document;
+	const activeDocument = getActiveWorkbenchWindow().document;
 	let mostRecent: T | undefined;
 	for (const surface of surfaces) {
 		const focusRoot = surface.focusRoot;

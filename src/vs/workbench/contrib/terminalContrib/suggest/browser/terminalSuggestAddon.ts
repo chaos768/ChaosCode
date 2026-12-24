@@ -736,7 +736,7 @@ export class SuggestAddon extends Disposable implements ITerminalAddon, ISuggest
 			_core: IXtermCore;
 		}
 		const core = (this._terminal as XtermWithCore)._core;
-		const font = this._terminalConfigurationService.getFont(dom.getActiveWindow(), core);
+		const font = this._terminalConfigurationService.getFont(dom.getActiveWorkbenchWindow(), core);
 		let lineHeight: number = font.lineHeight;
 		const fontSize: number = font.fontSize;
 		const fontFamily: string = font.fontFamily;

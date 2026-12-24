@@ -5,7 +5,7 @@
 
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
-import { $, append, addDisposableListener, EventType, clearNode, getActiveWindow } from '../../../../base/browser/dom.js';
+import { $, append, addDisposableListener, EventType, clearNode, getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { isCancellationError, onUnexpectedError } from '../../../../base/common/errors.js';
 import { StopWatch } from '../../../../base/common/stopwatch.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -180,7 +180,7 @@ export class OnboardingVariationA extends Disposable implements IOnboardingServi
 		}
 
 		this._isShowing = true;
-		this.previouslyFocusedElement = getActiveWindow().document.activeElement as HTMLElement | undefined;
+		this.previouslyFocusedElement = getActiveWorkbenchWindow().document.activeElement as HTMLElement | undefined;
 
 		const container = this.layoutService.activeContainer;
 
@@ -289,7 +289,7 @@ export class OnboardingVariationA extends Disposable implements IOnboardingServi
 
 		// Entrance animation
 		this.overlay.classList.add('entering');
-		getActiveWindow().requestAnimationFrame(() => {
+		getActiveWorkbenchWindow().requestAnimationFrame(() => {
 			this.overlay?.classList.remove('entering');
 			this.overlay?.classList.add('visible');
 		});
@@ -1303,10 +1303,10 @@ export class OnboardingVariationA extends Disposable implements IOnboardingServi
 		const first = allFocusable[0];
 		const last = allFocusable[allFocusable.length - 1];
 
-		if (shiftKey && getActiveWindow().document.activeElement === first) {
+		if (shiftKey && getActiveWorkbenchWindow().document.activeElement === first) {
 			e.preventDefault();
 			last.focus();
-		} else if (!shiftKey && getActiveWindow().document.activeElement === last) {
+		} else if (!shiftKey && getActiveWorkbenchWindow().document.activeElement === last) {
 			e.preventDefault();
 			first.focus();
 		}
@@ -1331,7 +1331,7 @@ export class OnboardingVariationA extends Disposable implements IOnboardingServi
 			return false;
 		}
 
-		const computedStyle = getActiveWindow().getComputedStyle(element);
+		const computedStyle = getActiveWorkbenchWindow().getComputedStyle(element);
 		return computedStyle.display !== 'none' && computedStyle.visibility !== 'hidden';
 	}
 

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/chatInputPicker.css';
-import { $, addDisposableListener, EventType, getActiveElement, getActiveWindow, getWindow, isHTMLElement, reset } from '../../../../../../base/browser/dom.js';
+import { $, addDisposableListener, EventType, getActiveElement, getActiveWorkbenchWindow, getWindow, isHTMLElement, reset } from '../../../../../../base/browser/dom.js';
 import { IAction } from '../../../../../../base/common/actions.js';
 import { renderIcon } from '../../../../../../base/browser/ui/iconLabel/iconLabels.js';
 import { Codicon } from '../../../../../../base/common/codicons.js';
@@ -146,7 +146,7 @@ export abstract class ChatInputPickerActionViewItem extends ActionWidgetDropdown
 		if (this._externalAnchor?.isConnected) {
 			return this._externalAnchor;
 		}
-		if (this.element && getActiveWindow().document.contains(this.element)) {
+		if (this.element && getActiveWorkbenchWindow().document.contains(this.element)) {
 			return this.element;
 		}
 		return this.pickerOptions.getOverflowAnchor?.() ?? this.element!;

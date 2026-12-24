@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveElement, getActiveWindow, isAncestor } from '../../../../base/browser/dom.js';
+import { getActiveElement, getActiveWorkbenchWindow, isAncestor } from '../../../../base/browser/dom.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { raceTimeout, timeout } from '../../../../base/common/async.js';
 import { Disposable, DisposableMap, DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
@@ -670,7 +670,7 @@ export class ChatWindowTerminals extends Disposable implements IChatWindowTermin
 
 	/** The chat window that shows `session` while it is the active window, such as one a task was run from with its Run menu. */
 	private _activeWindowShowing(session: ISession): IChatWindow | undefined {
-		const activeWindowId = getActiveWindow().vscodeWindowId;
+		const activeWindowId = getActiveWorkbenchWindow().vscodeWindowId;
 		return this._chatWindowService.windows.get().find(candidate => candidate.windowId === activeWindowId && this._hostOf(candidate)?.session.get()?.sessionId === session.sessionId);
 	}
 

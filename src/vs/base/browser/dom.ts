@@ -1163,7 +1163,7 @@ export function isAncestorOfActiveElement(ancestor: Element): boolean {
  * document has focus or will be the main windows document.
  */
 export function isActiveDocument(element: Element): boolean {
-	return element.ownerDocument === getActiveDocument();
+	return element.ownerDocument === getActiveWorkbenchWindow().document;
 }
 
 /**
@@ -1198,6 +1198,36 @@ export function getActiveDocument(): Document {
 export function getActiveWindow(): CodeWindow {
 	const document = getActiveDocument();
 	return (document.defaultView?.window ?? mainWindow) as CodeWindow;
+}
+
+/**
+ * Maps a window to the registered workbench window that owns it. Native popup
+ * overlays are not registered workbench windows and use the negative id of
+ * their host window, so they are mapped back to that host workbench window.
+ */
+export function getWorkbenchWindow(targetWindow: Window): CodeWindow {
+	const candidate = targetWindow as CodeWindow;
+	const windowId = candidate?.vscodeWindowId;
+	if (typeof windowId === 'number') {
+		if (hasWindow(windowId)) {
+			return candidate;
+		}
+		if (windowId < 0) {
+			const hostWindow = getWindowById(-windowId);
+			if (hostWindow) {
+				return hostWindow.window;
+			}
+		}
+	}
+	return mainWindow;
+}
+
+/**
+ * Returns the active registered workbench window. When a native popup overlay
+ * owns focus, this is the workbench window that hosts the overlay.
+ */
+export function getActiveWorkbenchWindow(): CodeWindow {
+	return getWorkbenchWindow(getActiveWindow());
 }
 
 interface IMutationObserver {
@@ -1895,7 +1925,7 @@ export function triggerDownload(dataOrUri: Uint8Array | URI, name: string): void
 	// to be creating a <a> element with download attribute that
 	// points to the file to download.
 	// See also https://developers.google.com/web/updates/2011/08/Downloading-resources-in-HTML5-a-download
-	const activeWindow = getActiveWindow();
+	const activeWindow = getActiveWorkbenchWindow();
 	const anchor = document.createElement('a');
 	activeWindow.document.body.appendChild(anchor);
 	anchor.download = name;
@@ -1912,7 +1942,7 @@ export async function triggerUpload(accept?: string): Promise<FileList | undefin
 	if (accept) {
 		input.accept = accept;
 	}
-	getActiveWindow().document.body.appendChild(input);
+	getActiveWorkbenchWindow().document.body.appendChild(input);
 	const store = new DisposableStore();
 	store.add(toDisposable(() => input.remove()));
 

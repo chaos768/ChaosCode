@@ -17,7 +17,7 @@ import { IOpenerService } from '../../../../platform/opener/common/opener.js';
 import product from '../../../../platform/product/common/product.js';
 import { DisposableMap, DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { DeferredPromise, raceTimeout } from '../../../../base/common/async.js';
-import { addDisposableListener, EventType, getActiveWindow, isHTMLInputElement, isHTMLTextAreaElement } from '../../../../base/browser/dom.js';
+import { addDisposableListener, EventType, getActiveWorkbenchWindow, isHTMLInputElement, isHTMLTextAreaElement } from '../../../../base/browser/dom.js';
 import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
 import { KeyCode } from '../../../../base/common/keyCodes.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
@@ -205,7 +205,7 @@ export class NativeIssueFormService extends IssueFormService implements IIssueFo
 		}
 
 		const layout = this.getReporterLayout();
-		const sourceWindow = getActiveWindow();
+		const sourceWindow = getActiveWorkbenchWindow();
 		// The simple layout attaches what the user was looking at, so it is captured before the reporter covers it.
 		const screenshot = layout === 'simple' ? await this.screenshotToolService.captureWindow(sourceWindow, { afterRepaint: true }) : undefined;
 		if (this._store.isDisposed) {

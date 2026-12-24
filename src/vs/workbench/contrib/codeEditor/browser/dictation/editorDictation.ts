@@ -5,7 +5,7 @@
 
 import './editorDictation.css';
 import { localize, localize2 } from '../../../../../nls.js';
-import { getActiveWindow, getWindow, IDimension } from '../../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow, getWindow, IDimension } from '../../../../../base/browser/dom.js';
 import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { ContentWidgetPositionPreference, ICodeEditor, IContentWidget, IContentWidgetPosition } from '../../../../../editor/browser/editorBrowser.js';
@@ -275,7 +275,7 @@ export class EditorDictation extends Disposable implements IEditorContribution {
 
 		disposables.add(this.editor.onDidChangeCursorPosition(() => this.widget.layout()));
 
-		const window = getWindow(this.editor.getDomNode()) ?? getActiveWindow();
+		const window = getWindow(this.editor.getDomNode()) ?? getActiveWorkbenchWindow();
 		await startDictation(this.chatSpeechToTextService, this.editor, window, this.logService, 'editor');
 
 		// If the session did not take (start failed without a state transition),

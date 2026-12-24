@@ -35,7 +35,7 @@ import { Constants } from '../../../../base/common/uint.js';
 import { CLOSE_EDITORS_AND_GROUP_COMMAND_ID } from '../../../browser/parts/editor/editorCommands.js';
 import { coalesce } from '../../../../base/common/arrays.js';
 import { ExplorerItem, NewExplorerItem } from '../common/explorerModel.js';
-import { getActiveWindow, triggerUpload } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow, triggerUpload } from '../../../../base/browser/dom.js';
 import { IFilesConfigurationService } from '../../../services/filesConfiguration/common/filesConfigurationService.js';
 import { IWorkingCopyService } from '../../../services/workingCopy/common/workingCopyService.js';
 import { IWorkingCopy } from '../../../services/workingCopy/common/workingCopy.js';
@@ -1139,7 +1139,7 @@ export const pasteFileHandler = async (accessor: ServicesAccessor, arg?: FileLis
 	const fromContextMenu = !fileList && (URI.isUri(arg) || isEmptyObject(arg));
 	if (fromContextMenu && await clipboardService.hasNativeFiles?.()) {
 		if (explorerService.hasViewFocus() && !explorerService.getEditable()) {
-			return clipboardService.triggerPaste(getActiveWindow().vscodeWindowId);
+			return clipboardService.triggerPaste(getActiveWorkbenchWindow().vscodeWindowId);
 		}
 		return;
 	}

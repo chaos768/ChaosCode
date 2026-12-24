@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { addDisposableListener, isKeyboardEvent, isMouseEvent, isPointerEvent, getActiveWindow, getActiveElement, isHTMLElement, getWindow } from '../../../../base/browser/dom.js';
+import { addDisposableListener, isKeyboardEvent, isMouseEvent, isPointerEvent, getActiveWindow, getActiveWorkbenchWindow, getActiveElement, isHTMLElement, getWindow } from '../../../../base/browser/dom.js';
 import { Action } from '../../../../base/common/actions.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
@@ -1861,7 +1861,7 @@ export async function createNewTerminal(c: ITerminalServicesCollection, accessor
 	if (c.service.isProcessSupportRegistered) {
 		eventOrOptions = !eventOrOptions || isMouseEvent(eventOrOptions) ? {} : eventOrOptions;
 
-		if (isAuxiliaryWindow(getActiveWindow()) && !eventOrOptions.location) {
+		if (isAuxiliaryWindow(getActiveWorkbenchWindow()) && !eventOrOptions.location) {
 			eventOrOptions.location = { viewColumn: editorGroupToColumn(editorGroupsService, editorGroupsService.activeGroup) };
 		}
 

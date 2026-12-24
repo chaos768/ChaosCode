@@ -94,7 +94,7 @@ export class DetachedTerminal extends Disposable implements IDetachedTerminalIns
 	}
 
 	focus(force?: boolean): void {
-		if (force || !dom.getActiveWindow().getSelection()?.toString()) {
+		if (force || !dom.getActiveWorkbenchWindow().getSelection()?.toString()) {
 			this.xterm.focus();
 		}
 	}

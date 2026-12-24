@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { $, addDisposableListener, append, EventType, getActiveWindow } from '../../../../base/browser/dom.js';
+import { $, addDisposableListener, append, EventType, getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { Direction } from '../../../../base/browser/ui/grid/grid.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { disposableTimeout, SequencerByKey } from '../../../../base/common/async.js';
@@ -852,7 +852,7 @@ export class ChatWindowService extends Disposable implements IChatWindowService 
 	}
 
 	get activeWindow(): IChatWindow | undefined {
-		return this.getWindow(getActiveWindow().vscodeWindowId);
+		return this.getWindow(getActiveWorkbenchWindow().vscodeWindowId);
 	}
 
 	getWindow(windowId: number): IChatWindow | undefined {

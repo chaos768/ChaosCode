@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow } from '../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../base/browser/dom.js';
 import { Disposable, toDisposable, type IDisposable } from '../../../base/common/lifecycle.js';
 import { IInstantiationService } from '../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../platform/log/common/log.js';
@@ -123,11 +123,11 @@ abstract class TaskQueue extends Disposable implements ITaskQueue {
  */
 export class PriorityTaskQueue extends TaskQueue {
 	protected _requestCallback(callback: CallbackWithDeadline): number {
-		return getActiveWindow().setTimeout(() => callback(this._createDeadline(16)));
+		return getActiveWorkbenchWindow().setTimeout(() => callback(this._createDeadline(16)));
 	}
 
 	protected _cancelCallback(identifier: number): void {
-		getActiveWindow().clearTimeout(identifier);
+		getActiveWorkbenchWindow().clearTimeout(identifier);
 	}
 
 	private _createDeadline(duration: number): ITaskDeadline {
@@ -140,11 +140,11 @@ export class PriorityTaskQueue extends TaskQueue {
 
 class IdleTaskQueueInternal extends TaskQueue {
 	protected _requestCallback(callback: IdleRequestCallback): number {
-		return getActiveWindow().requestIdleCallback(callback);
+		return getActiveWorkbenchWindow().requestIdleCallback(callback);
 	}
 
 	protected _cancelCallback(identifier: number): void {
-		getActiveWindow().cancelIdleCallback(identifier);
+		getActiveWorkbenchWindow().cancelIdleCallback(identifier);
 	}
 }
 
@@ -156,7 +156,7 @@ class IdleTaskQueueInternal extends TaskQueue {
  *
  * This reverts to a {@link PriorityTaskQueue} if the environment does not support idle callbacks.
  */
-export const IdleTaskQueue = ('requestIdleCallback' in getActiveWindow()) ? IdleTaskQueueInternal : PriorityTaskQueue;
+export const IdleTaskQueue = ('requestIdleCallback' in getActiveWorkbenchWindow()) ? IdleTaskQueueInternal : PriorityTaskQueue;
 
 /**
  * An object that tracks a single debounced task that will run on the next idle frame. When called

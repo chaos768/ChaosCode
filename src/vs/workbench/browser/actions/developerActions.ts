@@ -15,7 +15,7 @@ import { IDisposable, toDisposable, dispose, DisposableStore, setDisposableTrack
 import { Schemas } from '../../../base/common/network.js';
 import { URI } from '../../../base/common/uri.js';
 import { generateUuid } from '../../../base/common/uuid.js';
-import { getDomNodePagePosition, append, $, getActiveDocument, onDidRegisterWindow, getWindows } from '../../../base/browser/dom.js';
+import { getDomNodePagePosition, append, $, getActiveWorkbenchWindow, onDidRegisterWindow, getWindows } from '../../../base/browser/dom.js';
 import { createCSSRule, createStyleSheet } from '../../../base/browser/domStylesheets.js';
 import { IConfigurationService } from '../../../platform/configuration/common/configuration.js';
 import { ContextKeyExpr, IContextKeyService, RawContextKey } from '../../../platform/contextkey/common/contextkey.js';
@@ -88,7 +88,7 @@ class InspectContextKeysAction extends Action2 {
 		createCSSRule('*', 'cursor: crosshair !important;', stylesheet);
 
 		const hoverFeedback = document.createElement('div');
-		const activeDocument = getActiveDocument();
+		const activeDocument = getActiveWorkbenchWindow().document;
 		activeDocument.body.appendChild(hoverFeedback);
 		disposables.add(toDisposable(() => hoverFeedback.remove()));
 

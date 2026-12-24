@@ -17,7 +17,7 @@ import { IPaneCompositePartService } from '../../services/panecomposite/browser/
 import { ViewContainerLocation } from '../../common/views.js';
 import { KeybindingWeight } from '../../../platform/keybinding/common/keybindingsRegistry.js';
 import { ServicesAccessor } from '../../../platform/instantiation/common/instantiation.js';
-import { getActiveWindow } from '../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../base/browser/dom.js';
 import { isAuxiliaryWindow, mainWindow } from '../../../base/browser/window.js';
 import { ContextKeyExpression, IContextKeyService } from '../../../platform/contextkey/common/contextkey.js';
 import { ICommandService } from '../../../platform/commands/common/commands.js';
@@ -302,7 +302,7 @@ abstract class BaseFocusAction extends Action2 {
 	}
 
 	private findVisibleNeighbour(layoutService: IWorkbenchLayoutService, part: Parts, next: boolean): Parts {
-		const activeWindow = getActiveWindow();
+		const activeWindow = getActiveWorkbenchWindow();
 		const windowIsAuxiliary = isAuxiliaryWindow(activeWindow);
 
 		let neighbour: Parts;
@@ -368,7 +368,7 @@ abstract class BaseFocusAction extends Action2 {
 			currentlyFocusedPart = Parts.PANEL_PART;
 		}
 
-		layoutService.focusPart(currentlyFocusedPart ? this.findVisibleNeighbour(layoutService, currentlyFocusedPart, next) : Parts.EDITOR_PART, getActiveWindow());
+		layoutService.focusPart(currentlyFocusedPart ? this.findVisibleNeighbour(layoutService, currentlyFocusedPart, next) : Parts.EDITOR_PART, getActiveWorkbenchWindow());
 	}
 }
 

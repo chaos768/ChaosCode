@@ -21,7 +21,7 @@ import { Barrier } from '../../../../base/common/async.js';
 import { IHostService } from '../../host/browser/host.js';
 import { applyZoom } from '../../../../platform/window/electron-browser/window.js';
 import { getZoomLevel, isFullscreen, setFullscreen } from '../../../../base/browser/browser.js';
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { IWorkbenchEnvironmentService } from '../../environment/common/environmentService.js';
 import { isMacintosh } from '../../../../base/common/platform.js';
 import { assert } from '../../../../base/common/assert.js';
@@ -181,7 +181,7 @@ export class NativeAuxiliaryWindowService extends BrowserAuxiliaryWindowService 
 		if (typeof options?.zoomLevel === 'number') {
 			windowZoomLevel = options.zoomLevel;
 		} else {
-			windowZoomLevel = getZoomLevel(getActiveWindow());
+			windowZoomLevel = getZoomLevel(getActiveWorkbenchWindow());
 		}
 
 		applyZoom(windowZoomLevel, auxiliaryWindow);

@@ -7,7 +7,7 @@ import { Disposable, DisposableMap, DisposableStore, IDisposable, MutableDisposa
 import { Event, Emitter } from '../../base/common/event.js';
 import { onUnexpectedError } from '../../base/common/errors.js';
 import { alert } from '../../base/browser/ui/aria/aria.js';
-import { EventType, addDisposableListener, getClientArea, size, IDimension, isAncestorUsingFlowTo, computeScreenAwareSize, getActiveDocument, getWindows, getActiveWindow, isActiveDocument, getWindow, getWindowId, getActiveElement, Dimension, isHTMLElement } from '../../base/browser/dom.js';
+import { EventType, addDisposableListener, getClientArea, size, IDimension, isAncestorUsingFlowTo, computeScreenAwareSize, getActiveDocument, getWindows, getActiveWorkbenchWindow, isActiveDocument, getWindow, getWindowId, getActiveElement, Dimension, isHTMLElement, hasWindow } from '../../base/browser/dom.js';
 import { onDidChangeFullscreen, isFullscreen, isWCOEnabled } from '../../base/browser/browser.js';
 import { isWindows, isLinux, isMacintosh, isWeb, isIOS } from '../../base/common/platform.js';
 import { EditorInputCapabilities, GroupIdentifier, isResourceEditorInput, IUntypedEditorInput, pathsToEditors } from '../common/editor.js';
@@ -255,10 +255,17 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	private getContainerFromDocument(targetDocument: Document): HTMLElement {
 		if (targetDocument === this.mainContainer.ownerDocument) {
 			return this.mainContainer; // main window
-		} else {
-			// eslint-disable-next-line eslint-js/no-restricted-syntax
-			return targetDocument.body.getElementsByClassName('monaco-workbench')[0] as HTMLElement; // auxiliary window
 		}
+
+		const targetWindow = targetDocument.defaultView as CodeWindow | null;
+		if (!targetWindow || !hasWindow(getWindowId(targetWindow))) {
+			// Not a registered workbench window (e.g. a native popup overlay),
+			// fall back to the main container so elements created there can be adopted.
+			return this.mainContainer;
+		}
+
+		// eslint-disable-next-line eslint-js/no-restricted-syntax
+		return targetDocument.body.getElementsByClassName('monaco-workbench')[0] as HTMLElement; // auxiliary window
 	}
 
 	private readonly containerStylesLoaded = new Map<number /* window ID */, Promise<void>>();
@@ -1419,7 +1426,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	hasFocus(part: Parts): boolean {
-		const container = this.getContainer(getActiveWindow(), part);
+		const container = this.getContainer(getActiveWorkbenchWindow(), part);
 		if (!container) {
 			return false;
 		}
@@ -2308,8 +2315,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	resizePart(part: Parts, sizeChangeWidth: number, sizeChangeHeight: number): void {
-		const sizeChangePxWidth = Math.sign(sizeChangeWidth) * computeScreenAwareSize(getActiveWindow(), Math.abs(sizeChangeWidth));
-		const sizeChangePxHeight = Math.sign(sizeChangeHeight) * computeScreenAwareSize(getActiveWindow(), Math.abs(sizeChangeHeight));
+		const activeWindow = getActiveWorkbenchWindow();
+		const sizeChangePxWidth = Math.sign(sizeChangeWidth) * computeScreenAwareSize(activeWindow, Math.abs(sizeChangeWidth));
+		const sizeChangePxHeight = Math.sign(sizeChangeHeight) * computeScreenAwareSize(activeWindow, Math.abs(sizeChangeHeight));
 
 		let viewSize: IViewSize;
 

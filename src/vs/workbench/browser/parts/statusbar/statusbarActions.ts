@@ -15,7 +15,7 @@ import { Categories } from '../../../../platform/action/common/actionCommonCateg
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { StatusbarViewModel } from './statusbarModel.js';
 import { StatusBarFocused } from '../../../common/contextkeys.js';
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { MANAGE_EXTENSION_COMMAND_ID } from '../../../../platform/extensions/common/extensions.js';
 
@@ -138,7 +138,7 @@ class FocusStatusBarAction extends Action2 {
 
 	async run(accessor: ServicesAccessor): Promise<void> {
 		const layoutService = accessor.get(IWorkbenchLayoutService);
-		layoutService.focusPart(Parts.STATUSBAR_PART, getActiveWindow());
+		layoutService.focusPart(Parts.STATUSBAR_PART, getActiveWorkbenchWindow());
 	}
 }
 

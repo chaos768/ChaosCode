@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { BugIndicatingError } from '../../../../base/common/errors.js';
 import { NKeyMap } from '../../../../base/common/map.js';
 import { ensureNonNullable } from '../gpuUtils.js';
@@ -55,7 +55,7 @@ export class TextureAtlasSlabAllocator implements ITextureAtlasAllocator {
 		}));
 
 		this._slabW = Math.min(
-			options?.slabW ?? (64 << Math.max(Math.floor(getActiveWindow().devicePixelRatio) - 1, 0)),
+			options?.slabW ?? (64 << Math.max(Math.floor(getActiveWorkbenchWindow().devicePixelRatio) - 1, 0)),
 			this._canvas.width
 		);
 		this._slabH = Math.min(
@@ -94,7 +94,7 @@ export class TextureAtlasSlabAllocator implements ITextureAtlasAllocator {
 			this._slabsPerColumn = Math.floor(this._canvas.height / this._slabH);
 		}
 
-		// const dpr = getActiveWindow().devicePixelRatio;
+		// const dpr = getActiveWorkbenchWindow().devicePixelRatio;
 
 		// TODO: Include font size as well as DPR in nearestXPixels calculation
 
@@ -302,7 +302,7 @@ export class TextureAtlasSlabAllocator implements ITextureAtlasAllocator {
 		let usedPixels = 0;
 		let slabEdgePixels = 0;
 		let restrictedPixels = 0;
-		const slabW = 64 << (Math.floor(getActiveWindow().devicePixelRatio) - 1);
+		const slabW = 64 << (Math.floor(getActiveWorkbenchWindow().devicePixelRatio) - 1);
 		const slabH = slabW;
 
 		// Draw wasted underneath glyphs first
@@ -360,7 +360,7 @@ export class TextureAtlasSlabAllocator implements ITextureAtlasAllocator {
 		let wastedPixels = 0;
 		let restrictedPixels = 0;
 		const totalPixels = w * h;
-		const slabW = 64 << (Math.floor(getActiveWindow().devicePixelRatio) - 1);
+		const slabW = 64 << (Math.floor(getActiveWorkbenchWindow().devicePixelRatio) - 1);
 		const slabH = slabW;
 
 		// Draw wasted underneath glyphs first

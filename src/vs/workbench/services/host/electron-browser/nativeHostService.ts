@@ -14,7 +14,7 @@ import { Disposable, DisposableSet, IDisposable } from '../../../../base/common/
 import { NativeHostService } from '../../../../platform/native/common/nativeHostService.js';
 import { INativeWorkbenchEnvironmentService } from '../../environment/electron-browser/environmentService.js';
 import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
-import { disposableWindowInterval, getActiveDocument, getWindowId, getWindowsCount, hasWindow, onDidRegisterWindow } from '../../../../base/browser/dom.js';
+import { disposableWindowInterval, getActiveDocument, getWindowId, getWorkbenchWindow, getWindowsCount, hasWindow, onDidRegisterWindow } from '../../../../base/browser/dom.js';
 import { memoize } from '../../../../base/common/decorators.js';
 import { isAuxiliaryWindow } from '../../../../base/browser/window.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
@@ -165,6 +165,7 @@ class WorkbenchHostService extends Disposable implements IHostService {
 	}
 
 	toggleFullScreen(targetWindow: Window): Promise<void> {
+		targetWindow = getWorkbenchWindow(targetWindow);
 		return this.nativeHostService.toggleFullScreen({ targetWindowId: isAuxiliaryWindow(targetWindow) ? targetWindow.vscodeWindowId : undefined });
 	}
 
@@ -173,11 +174,12 @@ class WorkbenchHostService extends Disposable implements IHostService {
 			return; // does not apply when only one window is opened
 		}
 
+		targetWindow = getWorkbenchWindow(targetWindow);
 		return this.nativeHostService.moveWindowTop(isAuxiliaryWindow(targetWindow) ? { targetWindowId: targetWindow.vscodeWindowId } : undefined);
 	}
 
 	async setWindowDimmed(targetWindow: Window, dimmed: boolean): Promise<void> {
-		return this.nativeHostService.updateWindowControls({ dimmed, targetWindowId: getWindowId(targetWindow) });
+		return this.nativeHostService.updateWindowControls({ dimmed, targetWindowId: getWindowId(getWorkbenchWindow(targetWindow)) });
 	}
 
 	getCursorScreenPoint(): Promise<{ readonly point: IPoint; readonly display: IRectangle }> {
@@ -201,7 +203,7 @@ class WorkbenchHostService extends Disposable implements IHostService {
 	focus(targetWindow: Window, options?: { mode?: FocusMode }): Promise<void> {
 		return this.nativeHostService.focusWindow({
 			mode: options?.mode,
-			targetWindowId: getWindowId(targetWindow)
+			targetWindowId: getWindowId(getWorkbenchWindow(targetWindow))
 		});
 	}
 
@@ -230,7 +232,7 @@ class WorkbenchHostService extends Disposable implements IHostService {
 	//#region Screenshots
 
 	getScreenshot(rect?: IRectangle, targetWindow?: Window): Promise<VSBuffer | undefined> {
-		return this.nativeHostService.getScreenshot(rect, targetWindow ? { targetWindowId: getWindowId(targetWindow) } : undefined);
+		return this.nativeHostService.getScreenshot(rect, targetWindow ? { targetWindowId: getWindowId(getWorkbenchWindow(targetWindow)) } : undefined);
 	}
 
 	//#endregion

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { Terminal as RawXtermTerminal } from '@xterm/xterm';
-import { Dimension, getActiveWindow, IFocusTracker, trackFocus } from '../../../../../base/browser/dom.js';
+import { Dimension, getWindow, IFocusTracker, trackFocus } from '../../../../../base/browser/dom.js';
 import { CancelablePromise, createCancelablePromise, DeferredPromise } from '../../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { isCancellationError, onUnexpectedError } from '../../../../../base/common/errors.js';
@@ -227,7 +227,7 @@ export class TerminalChatWidget extends Disposable {
 			return;
 		}
 
-		const style = getActiveWindow().getComputedStyle(xtermElement);
+		const style = getWindow(xtermElement).getComputedStyle(xtermElement);
 
 		// Calculate width
 		const xtermLeftPadding = parseInt(style.paddingLeft);

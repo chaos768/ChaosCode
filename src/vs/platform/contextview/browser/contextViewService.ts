@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { ContextView, ContextViewDOMPosition, IContextViewProvider, IDelegate } from '../../../base/browser/ui/contextview/contextview.js';
-import { Disposable, IDisposable } from '../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable } from '../../../base/common/lifecycle.js';
 import { ILayoutService } from '../../layout/browser/layoutService.js';
 import { IContextViewDelegate, IContextViewService, IOpenContextView } from './contextView.js';
 import { addDisposableListener, EventType, getWindow, isHTMLElement } from '../../../base/browser/dom.js';
@@ -95,17 +95,18 @@ export class ContextViewHandler extends Disposable implements IContextViewProvid
 		if (!host?.isReady) {
 			return undefined;
 		}
-		if (container && getWindow(container) !== mainWindow) {
+		const isHostedNode = (node: HTMLElement): boolean => getWindow(node) === mainWindow || host.isOverlayElement(node);
+		if (container && !isHostedNode(container)) {
 			return undefined;
 		}
 		const anchor = delegate.getAnchor();
 		if (isHTMLElement(anchor)) {
-			if (getWindow(anchor) !== mainWindow) {
+			if (!isHostedNode(anchor)) {
 				return undefined;
 			}
 		} else {
 			const target = (anchor as { target?: HTMLElement } | undefined)?.target;
-			if (target && getWindow(target) !== mainWindow) {
+			if (target && !isHostedNode(target)) {
 				return undefined;
 			}
 		}
@@ -194,13 +195,18 @@ export class ContextViewHandler extends Disposable implements IContextViewProvid
 		}
 
 		if (this.overlayContextView === state) {
-			// Pressing in the workbench window outside the trigger dismisses a focused view right away,
-			// like the DOM context view's focus handling; onDOMEvent delegates decide on the click instead.
-			state.pointerDownDisposable = addDisposableListener(mainWindow, EventType.POINTER_DOWN, (event: PointerEvent) => {
+			// Pressing in the workbench window or the overlay outside the trigger and the view dismisses
+			// a focused view right away, like the DOM context view's focus handling; onDOMEvent delegates
+			// decide on the click instead.
+			const overlayDocument = host.getOverlayContainer()?.ownerDocument;
+			const onPointerDown = (event: PointerEvent) => {
 				if (this.overlayContextView !== state || delegate.onDOMEvent || !viewHasFocus) {
 					return;
 				}
 				const target = event.target as Node | null;
+				if (viewElement && target && viewElement.contains(target)) {
+					return;
+				}
 				if (anchorElement && target && anchorElement.contains(target)) {
 					return;
 				}
@@ -221,24 +227,42 @@ export class ContextViewHandler extends Disposable implements IContextViewProvid
 				if (this.overlayContextView === state) {
 					host.hideContextView(undefined);
 				}
-			}, true);
+			};
+			const pointerDownListeners = new DisposableStore();
+			pointerDownListeners.add(addDisposableListener(mainWindow, EventType.POINTER_DOWN, onPointerDown, true));
+			if (overlayDocument) {
+				pointerDownListeners.add(addDisposableListener(overlayDocument, EventType.POINTER_DOWN, onPointerDown, true));
+			}
+			state.pointerDownDisposable = pointerDownListeners;
 
-			// Clicks in the workbench window are outside the overlay view; match the DOM context view's capture-phase dismissal.
-			state.clickDisposable = addDisposableListener(mainWindow, EventType.CLICK, (event: MouseEvent) => {
+			// Clicks in the workbench window or the overlay are outside the overlay view; match the DOM
+			// context view's capture-phase dismissal.
+			const onClick = (event: MouseEvent) => {
 				if (this.overlayContextView !== state) {
 					return;
 				}
 				// The click that follows a mousedown-opened popup lands on its trigger; let the owner toggle it.
 				const target = event.target as Node | null;
+				if (viewElement && target && viewElement.contains(target)) {
+					return;
+				}
 				if (anchorElement && target && anchorElement.contains(target)) {
 					return;
 				}
 				if (delegate.onDOMEvent) {
-					delegate.onDOMEvent(new StandardMouseEvent(mainWindow, event), mainWindow.document.activeElement instanceof HTMLElement ? mainWindow.document.activeElement : undefined!);
+					const eventWindow = getWindow(event);
+					const activeElement = eventWindow.document.activeElement;
+					delegate.onDOMEvent(new StandardMouseEvent(eventWindow, event), isHTMLElement(activeElement) ? activeElement : undefined!);
 				} else if (viewHasFocus) {
 					host.hideContextView(undefined);
 				}
-			}, true);
+			};
+			const clickListeners = new DisposableStore();
+			clickListeners.add(addDisposableListener(mainWindow, EventType.CLICK, onClick, true));
+			if (overlayDocument) {
+				clickListeners.add(addDisposableListener(overlayDocument, EventType.CLICK, onClick, true));
+			}
+			state.clickDisposable = clickListeners;
 		}
 
 		const openContextView: IOpenContextView = {

@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow } from '../../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../../base/browser/dom.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2 } from '../../../../../platform/actions/common/actions.js';
@@ -43,7 +43,7 @@ export class ShowAgentsWindowEntryPointAction extends Action2 {
 		const commandService = accessor.get(ICommandService);
 		const onboardingService = accessor.get(IOnboardingScenarioService);
 
-		if (resolveOnboardingTarget(getActiveWindow(), AGENTS_WINDOW_TITLE_BAR_ONBOARDING_TARGET_ID)) {
+		if (resolveOnboardingTarget(getActiveWorkbenchWindow(), AGENTS_WINDOW_TITLE_BAR_ONBOARDING_TARGET_ID)) {
 			const scenario: IOnboardingScenario<ISpotlightPayload> = {
 				id: SHOW_AGENTS_WINDOW_ENTRY_POINT_COMMAND_ID,
 				repeatable: true,

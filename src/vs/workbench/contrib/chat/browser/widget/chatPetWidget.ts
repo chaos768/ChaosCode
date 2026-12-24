@@ -1719,7 +1719,7 @@ export class ChatPetWidget extends Disposable {
 		const motionReduced = observableFromEvent(this, this.accessibilityService.onDidChangeReducedMotion, () => this.accessibilityService.isMotionReduced());
 		const targetWindow = dom.getWindow(this._button.element);
 		const targetWindowId = dom.getWindowId(targetWindow);
-		const windowActive = observableValue(this, isChatPetWindowActive(dom.getWindowId(dom.getActiveWindow()), targetWindowId));
+		const windowActive = observableValue(this, isChatPetWindowActive(dom.getWindowId(dom.getActiveWorkbenchWindow()), targetWindowId));
 		const ownershipChannel = this._register(new BroadcastDataChannel<{ readonly windowId: number }>(CHAT_PET_WINDOW_OWNERSHIP_CHANNEL));
 		this._register(ownershipChannel.onDidReceiveData(({ windowId }) => {
 			windowActive.set(isChatPetWindowActive(windowId, targetWindowId), undefined);

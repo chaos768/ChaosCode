@@ -241,7 +241,7 @@ export class XtermTerminal extends Disposable implements IXtermTerminal, IDetach
 		this._disableOverviewRuler = options.disableOverviewRuler ?? false;
 		this._scrollback = options.scrollback;
 
-		const font = this._terminalConfigurationService.getFont(dom.getActiveWindow(), undefined, true);
+		const font = this._terminalConfigurationService.getFont(dom.getActiveWorkbenchWindow(), undefined, true);
 		const config = this._terminalConfigurationService.config;
 		const editorOptions = this._configurationService.getValue<IEditorOptions>('editor');
 

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { onDidChangeFullscreen } from '../../../../base/browser/browser.js';
-import { $, getActiveWindow, hide, show } from '../../../../base/browser/dom.js';
+import { $, getActiveWorkbenchWindow, hide, show } from '../../../../base/browser/dom.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { DisposableStore, markAsSingleton, MutableDisposable } from '../../../../base/common/lifecycle.js';
@@ -82,7 +82,7 @@ registerAction2(class extends Action2 {
 	}
 
 	override async run(): Promise<void> {
-		compactWindowEmitter.fire({ windowId: getActiveWindow().vscodeWindowId, compact: 'toggle' });
+		compactWindowEmitter.fire({ windowId: getActiveWorkbenchWindow().vscodeWindowId, compact: 'toggle' });
 	}
 });
 
@@ -103,7 +103,7 @@ registerAction2(class extends Action2 {
 	}
 
 	override async run(): Promise<void> {
-		compactWindowEmitter.fire({ windowId: getActiveWindow().vscodeWindowId, compact: true });
+		compactWindowEmitter.fire({ windowId: getActiveWorkbenchWindow().vscodeWindowId, compact: true });
 	}
 });
 
@@ -124,7 +124,7 @@ registerAction2(class extends Action2 {
 	}
 
 	override async run(): Promise<void> {
-		compactWindowEmitter.fire({ windowId: getActiveWindow().vscodeWindowId, compact: false });
+		compactWindowEmitter.fire({ windowId: getActiveWorkbenchWindow().vscodeWindowId, compact: false });
 	}
 });
 

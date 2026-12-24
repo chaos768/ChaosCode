@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { CharCode } from '../../../../base/common/charCode.js';
 import { BugIndicatingError } from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
@@ -75,7 +75,7 @@ export class TextureAtlas extends Disposable {
 			this._colorMap = this._themeService.getColorTheme().tokenColorMap;
 		}));
 
-		const dprFactor = Math.max(1, Math.floor(getActiveWindow().devicePixelRatio));
+		const dprFactor = Math.max(1, Math.floor(getActiveWorkbenchWindow().devicePixelRatio));
 
 		this.pageSize = Math.min(1024 * dprFactor, this._maxTextureSize);
 		this._initFirstPage();

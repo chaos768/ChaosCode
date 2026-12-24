@@ -56,7 +56,7 @@ import { ITerminalCapabilityImplMap, TerminalCapability } from '../../../../plat
 import { createInstanceCapabilityEventMultiplexer } from './terminalEvents.js';
 import { isAuxiliaryWindow, mainWindow } from '../../../../base/browser/window.js';
 import { GroupIdentifier } from '../../../common/editor.js';
-import { getActiveWindow } from '../../../../base/browser/dom.js';
+import { getActiveWorkbenchWindow } from '../../../../base/browser/dom.js';
 import { hasKey, isString } from '../../../../base/common/types.js';
 
 interface IBackgroundTerminal {
@@ -94,7 +94,7 @@ export class TerminalService extends Disposable implements ITerminalService {
 	}
 
 	getPanelDefaultCwd(): Promise<URI> | undefined {
-		return this.isProcessSupportRegistered && getActiveWindow() === mainWindow ? this._panelDefaultCwd : undefined;
+		return this.isProcessSupportRegistered && getActiveWorkbenchWindow() === mainWindow ? this._panelDefaultCwd : undefined;
 	}
 
 	private _connectionState: TerminalConnectionState = TerminalConnectionState.Connecting;
@@ -1298,7 +1298,7 @@ export class TerminalService extends Disposable implements ITerminalService {
 		if (location && typeof location === 'object' && hasKey(location, { viewColumn: true })) {
 			// Terminal-specific workaround to resolve the active group in auxiliary windows to
 			// override the locked editor behavior.
-			if (location.viewColumn === ACTIVE_GROUP && isAuxiliaryWindow(getActiveWindow())) {
+			if (location.viewColumn === ACTIVE_GROUP && isAuxiliaryWindow(getActiveWorkbenchWindow())) {
 				location.viewColumn = this._editorGroupsService.activeGroup.id;
 				return location;
 			}

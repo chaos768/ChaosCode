@@ -355,7 +355,7 @@ export class SimpleSuggestWidget<TModel extends SimpleCompletionModel<TItem>, TI
 			this._list.reveal(index);
 
 			const id = getAriaId(index);
-			const node = dom.getActiveWindow().document.activeElement;
+			const node = dom.getActiveWorkbenchWindow().document.activeElement;
 			if (node && id) {
 				node.setAttribute('aria-haspopup', 'true');
 				node.setAttribute('aria-autocomplete', 'list');
@@ -405,7 +405,7 @@ export class SimpleSuggestWidget<TModel extends SimpleCompletionModel<TItem>, TI
 	}
 
 	private _clearAriaActiveDescendant(): void {
-		const node = dom.getActiveWindow().document.activeElement;
+		const node = dom.getActiveWorkbenchWindow().document.activeElement;
 		if (!node) {
 			return;
 		}
