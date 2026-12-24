@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { ContextView, IDelegate } from './ui/contextview/contextview.js';
+import { Emitter, type Event } from '../common/event.js';
 import type { IDisposable } from '../common/lifecycle.js';
 
 export type NativeOverlayMode = 'passive' | 'interactive' | 'focus';
@@ -39,10 +40,14 @@ export interface INativeOverlayHost {
 	isOverlayElement(element: Node | null | undefined): boolean;
 	/** A full-viewport container inside the overlay window for popups hosted there. */
 	getOverlayContainer(): HTMLElement | undefined;
+	/** Fires when the overlay container is created or released. */
+	readonly onDidChangeContainer: Event<HTMLElement | undefined>;
 	/** The context view element inside the overlay window, if the overlay is ready. */
 	getContextViewElement(): HTMLElement | undefined;
 	/** Runs a DOM mutation without sending intermediate overlay shapes, so a replacement does not flicker. */
 	runWithoutRefresh(run: () => void): void;
+	/** Pastes clipboard content into the focused element of the overlay window, if it owns focus. */
+	triggerPaste(): Promise<boolean>;
 	/** Shows a context view inside the overlay window, optionally without taking keyboard focus. */
 	showOverlayContextView(delegate: IDelegate, mode?: 'interactive' | 'focus'): { close(): void; setMode?(mode: 'interactive' | 'focus'): void } | undefined;
 	hideContextView(data?: unknown): void;
@@ -50,14 +55,21 @@ export interface INativeOverlayHost {
 }
 
 let nativeOverlayHost: INativeOverlayHost | undefined;
+const onDidChangeNativeOverlayHostEmitter = new Emitter<INativeOverlayHost | undefined>();
+export const onDidChangeNativeOverlayHost = onDidChangeNativeOverlayHostEmitter.event;
 
 export function setNativeOverlayHost(host: INativeOverlayHost | undefined): void {
+	if (nativeOverlayHost === host) {
+		return;
+	}
 	nativeOverlayHost = host;
+	onDidChangeNativeOverlayHostEmitter.fire(host);
 }
 
 export function clearNativeOverlayHost(host: INativeOverlayHost): void {
 	if (nativeOverlayHost === host) {
 		nativeOverlayHost = undefined;
+		onDidChangeNativeOverlayHostEmitter.fire(undefined);
 	}
 }
 

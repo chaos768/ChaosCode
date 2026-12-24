@@ -10,6 +10,7 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
 import { INativeHostService } from '../../../../platform/native/common/native.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
+import { getNativeOverlayHost } from '../../../../base/browser/nativeOverlayHost.js';
 
 export class NativeClipboardService implements IClipboardService {
 
@@ -24,6 +25,9 @@ export class NativeClipboardService implements IClipboardService {
 
 	async triggerPaste(targetWindowId: number): Promise<void> {
 		this.logService.trace('NativeClipboardService#triggerPaste called');
+		if (await getNativeOverlayHost()?.triggerPaste()) {
+			return;
+		}
 		return this.nativeHostService.triggerPaste({ targetWindowId });
 	}
 

@@ -9,6 +9,7 @@ import { ContextView, ContextViewDOMPosition, IDelegate } from '../../../../base
 import { cloneGlobalStylesheets, isGlobalStylesheet } from '../../../../base/browser/domStylesheets.js';
 import { mainWindow, ensureCodeWindow } from '../../../../base/browser/window.js';
 import { getZoomFactor, onDidChangeZoomLevel } from '../../../../base/browser/browser.js';
+import { Emitter } from '../../../../base/common/event.js';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { ipcRenderer } from '../../../../base/parts/sandbox/electron-browser/globals.js';
 import type { IContextViewDelegate, IContextViewService, IOpenContextView } from '../../../../platform/contextview/browser/contextView.js';
@@ -22,6 +23,7 @@ import { InputFocusedContext } from '../../../../platform/contextkey/common/cont
 const ticketChannel = 'vscode:pageMenuTicket';
 const shapeChannel = 'vscode:pageMenuShape';
 const zoomChannel = 'vscode:pageMenuZoom';
+const pasteChannel = 'vscode:pageMenuPaste';
 const styleTimeout = 2500;
 const prewarmDelay = 400;
 const maxRegions = 64;
@@ -86,6 +88,9 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 	private child?: Window;
 	private root?: HTMLElement;
 	private view?: ContextView;
+	private domView?: ContextView;
+	private domViewVisible = false;
+	private domViewToken = 0;
 	private injectedStyle?: HTMLStyleElement;
 	private opening?: Promise<boolean>;
 	private prewarmTimer?: number;
@@ -96,6 +101,8 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 	private globalStyles: Node[] = [];
 	private menuToken = 0;
 	private readonly resources = new DisposableStore();
+	private readonly onDidChangeContainerEmitter = new Emitter<HTMLElement | undefined>();
+	readonly onDidChangeContainer = this.onDidChangeContainerEmitter.event;
 	private readonly styleClones = new Map<Node, Node>();
 	private readonly hoverViews = new Map<HTMLElement, IHoverView>();
 	private readonly adoptions = new Map<HTMLElement, IAdoptionRecord>();
@@ -126,6 +133,25 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 
 	get hasFocus(): boolean {
 		return !this.disposed && !!this.child && !this.child.closed && this.child.document.visibilityState !== 'hidden' && this.child.document.hasFocus();
+	}
+
+	async triggerPaste(): Promise<boolean> {
+		if (!this.isReady || !this.child || this.child.closed || !this.child.document.hasFocus()) {
+			return false;
+		}
+		let active = this.child.document.activeElement;
+		while (active?.shadowRoot?.activeElement) {
+			active = active.shadowRoot.activeElement;
+		}
+		if (!active || active === this.child.document.body) {
+			return false;
+		}
+		try {
+			return await ipcRenderer.invoke(pasteChannel) === true;
+		} catch (error) {
+			console.warn('Overlay paste failed', error);
+			return false;
+		}
 	}
 
 	isOverlayElement(element: Node | null | undefined): boolean {
@@ -410,6 +436,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 			child.removeEventListener('blur', onChildBlur);
 		} });
 		this.syncZoom();
+		this.onDidChangeContainerEmitter.fire(root);
 		return true;
 	}
 
@@ -567,6 +594,9 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		if (!this.root) {
 			return false;
 		}
+		if (this.domViewVisible) {
+			return true;
+		}
 		if (this.root.querySelector('.workbench-hover-container:focus-within, .monaco-resizable-hover:focus-within, .chaos-page-overlay-adopted:focus-within')) {
 			return true;
 		}
@@ -682,6 +712,16 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 			const viewElement = this.view?.getViewElement();
 			if (viewElement) {
 				this.collectRect(viewElement, regions, seen, viewportWidth, viewportHeight);
+				for (const child of Array.from(viewElement.children)) {
+					if (child instanceof HTMLElement && !child.classList.contains('context-view-block')) {
+						this.collectRect(child, regions, seen, viewportWidth, viewportHeight);
+					}
+				}
+			}
+		}
+		if (this.domViewVisible && this.domView) {
+			const viewElement = this.domView.getViewElement();
+			if (this.collectRect(viewElement, regions, seen, viewportWidth, viewportHeight)) {
 				for (const child of Array.from(viewElement.children)) {
 					if (child instanceof HTMLElement && !child.classList.contains('context-view-block')) {
 						this.collectRect(child, regions, seen, viewportWidth, viewportHeight);
@@ -827,14 +867,59 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		return adoption;
 	}
 
-	showContextView(delegate: IContextViewDelegate): IOpenContextView {
+	showContextView(delegate: IContextViewDelegate, container?: HTMLElement, shadowRoot?: boolean, _useWindowContainerForShadowRoot?: boolean): IOpenContextView {
+		if (delegate.hostAsPopover && container && this.isOverlayElement(container)) {
+			return this.showDocumentContextView(delegate, container, shadowRoot);
+		}
+		this.hideDocumentContextView();
 		return this.showContextViewInternal(delegate, 'focus', false);
+	}
+
+	private showDocumentContextView(delegate: IContextViewDelegate, container: HTMLElement, shadowRoot?: boolean): IOpenContextView {
+		// Popover-hosted views keep focus and DOM ownership inside the element that
+		// opened them (for example the quick input container), so render them in the
+		// overlay document with the same popover semantics as the workbench DOM.
+		this.hideContextView();
+		const domPosition = shadowRoot ? ContextViewDOMPosition.POPOVER_SHADOW : ContextViewDOMPosition.POPOVER;
+		let view = this.domView;
+		if (!view) {
+			view = this.domView = new ContextView(container, domPosition);
+		} else {
+			view.setContainer(container, domPosition);
+		}
+		const token = ++this.domViewToken;
+		this.domViewVisible = true;
+		view.show({
+			...delegate,
+			onHide: data => {
+				if (this.domViewToken === token) {
+					this.domViewVisible = false;
+				}
+				delegate.onHide?.(data);
+			}
+		});
+		this.refresh();
+		const openContextView: IOpenContextView = {
+			close: () => {
+				if (this.domViewToken === token) {
+					this.hideDocumentContextView();
+				}
+			}
+		};
+		return openContextView;
+	}
+
+	private hideDocumentContextView(data?: unknown): void {
+		this.domViewToken++;
+		this.domViewVisible = false;
+		this.domView?.hide(data, true);
 	}
 
 	showOverlayContextView(delegate: IDelegate, mode: 'interactive' | 'focus' = 'focus'): { close(): void; setMode(mode: 'interactive' | 'focus'): void } | undefined {
 		if (!this.isReady || !this.view) {
 			return undefined;
 		}
+		this.hideDocumentContextView();
 		return this.showContextViewInternal(delegate, mode, true);
 	}
 
@@ -869,9 +954,18 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		};
 	}
 
-	getContextViewElement(): HTMLElement { return this.view!.getViewElement(); }
-	layout(): void { this.view?.layout(); }
-	hideContextView(data?: unknown): void { this.view?.hide(data, true); }
+	getContextViewElement(): HTMLElement { return this.domViewVisible ? this.domView!.getViewElement() : this.view!.getViewElement(); }
+	layout(): void {
+		if (this.domViewVisible && this.domView) {
+			this.domView.layout();
+			return;
+		}
+		this.view?.layout();
+	}
+	hideContextView(data?: unknown): void {
+		this.hideDocumentContextView(data);
+		this.view?.hide(data, true);
+	}
 
 	private release(): void {
 		this.releasing = true;
@@ -890,6 +984,10 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 			mainWindow.cancelAnimationFrame(this.shapeFrame);
 			this.shapeFrame = undefined;
 		}
+		this.domViewToken++;
+		this.domViewVisible = false;
+		this.domView?.dispose();
+		this.domView = undefined;
 		this.view?.hide(undefined, true);
 		this.menuToken++;
 		const hoverViews = Array.from(this.hoverViews.values());
@@ -913,6 +1011,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		this.globalStylesClones?.dispose();
 		this.globalStylesClones = undefined;
 		this.globalStyles = [];
+		const hadRoot = !!this.root;
 		const child = this.child;
 		this.child = undefined;
 		this.view = undefined;
@@ -926,6 +1025,9 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		this.pendingRefresh = false;
 		this.pendingRefreshForce = false;
 		this.releasing = false;
+		if (hadRoot) {
+			this.onDidChangeContainerEmitter.fire(undefined);
+		}
 		if (child && !child.closed) {
 			child.close();
 		}
@@ -936,5 +1038,6 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		clearNativeOverlayHost(this);
 		this.release();
 		this.resources.dispose();
+		this.onDidChangeContainerEmitter.dispose();
 	}
 }

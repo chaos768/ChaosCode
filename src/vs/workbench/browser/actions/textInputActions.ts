@@ -7,7 +7,7 @@ import { IAction, Separator, toAction } from '../../../base/common/actions.js';
 import { localize } from '../../../nls.js';
 import { IWorkbenchLayoutService } from '../../services/layout/browser/layoutService.js';
 import { IContextMenuService } from '../../../platform/contextview/browser/contextView.js';
-import { Disposable } from '../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, MutableDisposable } from '../../../base/common/lifecycle.js';
 import { EventHelper, addDisposableListener, getActiveDocument, getWindow, isHTMLInputElement, isHTMLTextAreaElement } from '../../../base/browser/dom.js';
 import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../common/contributions.js';
 import { IClipboardService } from '../../../platform/clipboard/common/clipboardService.js';
@@ -15,6 +15,7 @@ import { StandardMouseEvent } from '../../../base/browser/mouseEvent.js';
 import { Event as BaseEvent } from '../../../base/common/event.js';
 import { Lazy } from '../../../base/common/lazy.js';
 import { ILogService } from '../../../platform/log/common/log.js';
+import { getNativeOverlayHost, INativeOverlayHost, onDidChangeNativeOverlayHost } from '../../../base/browser/nativeOverlayHost.js';
 
 export function createTextInputActions(clipboardService: IClipboardService, logService: ILogService): IAction[] {
 	return [
@@ -70,6 +71,7 @@ export class TextInputActionsProvider extends Disposable implements IWorkbenchCo
 	static readonly ID = 'workbench.contrib.textInputActionsProvider';
 
 	private readonly textInputActions = new Lazy<IAction[]>(() => createTextInputActions(this.clipboardService, this.logService));
+	private readonly overlayListeners = this._register(new MutableDisposable<DisposableStore>());
 
 	constructor(
 		@IWorkbenchLayoutService private readonly layoutService: IWorkbenchLayoutService,
@@ -88,6 +90,23 @@ export class TextInputActionsProvider extends Disposable implements IWorkbenchCo
 		this._register(BaseEvent.runAndSubscribe(this.layoutService.onDidAddContainer, ({ container, disposables }) => {
 			disposables.add(addDisposableListener(container, 'contextmenu', e => this.onContextMenu(getWindow(container), e)));
 		}, { container: this.layoutService.mainContainer, disposables: this._store }));
+
+		this.registerOverlayContextMenu(getNativeOverlayHost());
+		this._register(onDidChangeNativeOverlayHost(host => this.registerOverlayContextMenu(host)));
+	}
+
+	private registerOverlayContextMenu(host: INativeOverlayHost | undefined): void {
+		const store = new DisposableStore();
+		this.overlayListeners.value = store;
+		if (!host) {
+			return;
+		}
+		const containerListener = store.add(new MutableDisposable<IDisposable>());
+		const attach = (container: HTMLElement | undefined) => {
+			containerListener.value = container ? addDisposableListener(container, 'contextmenu', e => this.onContextMenu(getWindow(container), e)) : undefined;
+		};
+		store.add(host.onDidChangeContainer(attach));
+		attach(host.getOverlayContainer());
 	}
 
 	private onContextMenu(targetWindow: Window, e: MouseEvent): void {

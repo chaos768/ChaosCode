@@ -10,6 +10,7 @@ import { validatedIpcMain } from '../../../base/parts/ipc/electron-main/ipcMain.
 const ticketChannel = 'vscode:pageMenuTicket';
 const shapeChannel = 'vscode:pageMenuShape';
 const zoomChannel = 'vscode:pageMenuZoom';
+const pasteChannel = 'vscode:pageMenuPaste';
 const menuPrefix = 'chaos-page-menu-';
 const maxRegions = 64;
 
@@ -96,6 +97,15 @@ export class PageMenuWindows {
 			} else if (previousMode === 'focus' && child.isFocused()) {
 				parent.focus();
 			}
+		});
+		validatedIpcMain.handle(pasteChannel, async event => {
+			const owner = event.sender;
+			const child = this.children.get(owner);
+			if (event.senderFrame !== owner.mainFrame || !this.isWorkbench(owner) || !child || child.isDestroyed() || child.webContents.isDestroyed() || !child.isFocused()) {
+				return false;
+			}
+			child.webContents.paste();
+			return true;
 		});
 		validatedIpcMain.on(zoomChannel, (event, zoomFactor: number) => {
 			const owner = event.sender;
