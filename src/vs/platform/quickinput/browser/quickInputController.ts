@@ -40,6 +40,7 @@ import { QuickInputTreeController } from './tree/quickInputTreeController.js';
 import { QuickTree } from './tree/quickTree.js';
 import { AnchorAlignment, AnchorPosition, IRect, layout2d } from '../../../base/common/layout.js';
 import { getAnchorRect, IAnchor } from '../../../base/browser/ui/contextview/contextview.js';
+import { getNativeOverlayHost, INativeOverlayAdoption } from '../../../base/browser/nativeOverlayHost.js';
 
 const $ = dom.$;
 
@@ -96,6 +97,8 @@ export class QuickInputController extends Disposable {
 	readonly onHide = this.onHideEmitter.event;
 
 	private previousFocusElement?: HTMLElement;
+	private overlayAdoption?: INativeOverlayAdoption;
+	private overlayKeyMods?: DisposableStore;
 
 	private viewState: QuickInputViewState | undefined;
 	private dndController: QuickInputDragAndDropController | undefined;
@@ -369,7 +372,11 @@ export class QuickInputController extends Disposable {
 				return;
 			}
 			this.inQuickInputContext.set(true);
-			this.previousFocusElement = dom.isHTMLElement(e.relatedTarget) ? e.relatedTarget : undefined;
+			if (dom.isHTMLElement(e.relatedTarget) && !dom.isAncestor(e.relatedTarget, ui.container)) {
+				this.previousFocusElement = e.relatedTarget;
+			} else if (!dom.isHTMLElement(e.relatedTarget) && ui.container.ownerDocument === mainWindow.document) {
+				this.previousFocusElement = undefined;
+			}
 		}, true));
 		this._register(focusTracker.onDidBlur(() => {
 			if (!this.getUI().ignoreFocusOut && !this.options.ignoreFocusOut()) {
@@ -496,9 +503,42 @@ export class QuickInputController extends Disposable {
 
 	private reparentUI(container: HTMLElement): void {
 		if (this.ui) {
+			this.releaseOverlay();
 			this._container = container;
 			dom.append(this._container, this.ui.container);
 			this.dndController?.reparentUI(this._container);
+		}
+	}
+
+	private adoptToOverlay(ui: QuickInputUI): void {
+		if (this.overlayAdoption && !this.overlayAdoption.isDisposed) {
+			return;
+		}
+		this.releaseOverlay();
+		const host = getNativeOverlayHost();
+		if (!host?.isReady || ui.container.ownerDocument !== mainWindow.document) {
+			return;
+		}
+		const adoption = host.adopt(ui.container, { mode: 'focus' });
+		if (!adoption) {
+			return;
+		}
+		this.overlayAdoption = adoption;
+		const overlayWindow = dom.getWindow(ui.container);
+		if (overlayWindow !== mainWindow) {
+			const keyMods = new DisposableStore();
+			this.registerKeyModsListeners(overlayWindow, keyMods);
+			this.overlayKeyMods = keyMods;
+		}
+	}
+
+	private releaseOverlay(): void {
+		this.overlayKeyMods?.dispose();
+		this.overlayKeyMods = undefined;
+		const adoption = this.overlayAdoption;
+		this.overlayAdoption = undefined;
+		if (adoption && !adoption.isDisposed) {
+			adoption.dispose();
 		}
 	}
 
@@ -810,6 +850,13 @@ export class QuickInputController extends Disposable {
 		this.observeAnchorResize(controller.anchor);
 		this.dndController?.setEnabled(!controller.anchor && !docked);
 		this.dndController?.layoutContainer();
+		if (mainWindow.document.hasFocus()) {
+			const activeElement = dom.getActiveElement(mainWindow.document);
+			if (dom.isHTMLElement(activeElement) && activeElement !== mainWindow.document.body && !dom.isAncestor(activeElement, ui.container)) {
+				this.previousFocusElement = activeElement;
+			}
+		}
+		this.adoptToOverlay(ui);
 		if (controller.anchor || docked) {
 			// Anchored and docked quick inputs are not at the default top
 			// location, so report them as custom-positioned.
@@ -903,7 +950,7 @@ export class QuickInputController extends Disposable {
 		const container = this.ui?.container;
 		// The active element of the container's own root: not the deep active element,
 		// because focus inside a menu hosted in the container is in a nested shadow root
-		const focusChanged = container && !dom.isAncestor((dom.getShadowRoot(container) ?? container.ownerDocument).activeElement, container);
+		const focusChanged = container && (!container.ownerDocument.hasFocus() || !dom.isAncestor((dom.getShadowRoot(container) ?? container.ownerDocument).activeElement, container));
 		this.controller = null;
 		this.onHideEmitter.fire();
 		if (container) {
@@ -926,6 +973,7 @@ export class QuickInputController extends Disposable {
 				container.style.display = 'none';
 			}
 		}
+		this.releaseOverlay();
 		if (!focusChanged) {
 			let currentElement = this.previousFocusElement;
 			while (currentElement && !currentElement.offsetParent) {
@@ -965,6 +1013,7 @@ export class QuickInputController extends Disposable {
 
 	override dispose(): void {
 		this.completeCloseAnimation();
+		this.releaseOverlay();
 		super.dispose();
 	}
 
@@ -1375,7 +1424,7 @@ class QuickInputDragAndDropController extends Disposable {
 				return;
 			}
 
-			const activeWindow = dom.getWindow(this._layoutService.activeContainer);
+			const activeWindow = dom.getWindow(this._quickInputContainer);
 			const originEvent = new StandardMouseEvent(activeWindow, e);
 
 			// Ignore event if the target is not the drag area
@@ -1423,9 +1472,9 @@ class QuickInputDragAndDropController extends Disposable {
 
 		if (topCoordinate < this._layoutService.activeContainerOffset.top) {
 			if (this._controlsOnLeft) {
-				leftCoordinate = Math.max(leftCoordinate, 80 / getZoomFactor(dom.getActiveWindow()));
+				leftCoordinate = Math.max(leftCoordinate, 80 / getZoomFactor(dom.getWindow(this._quickInputContainer)));
 			} else if (this._controlsOnRight) {
-				leftCoordinate = Math.min(leftCoordinate, this._container.clientWidth - this._quickInputContainer.clientWidth - (140 / getZoomFactor(dom.getActiveWindow())));
+				leftCoordinate = Math.min(leftCoordinate, this._container.clientWidth - this._quickInputContainer.clientWidth - (140 / getZoomFactor(dom.getWindow(this._quickInputContainer))));
 			}
 		}
 

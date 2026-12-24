@@ -21,6 +21,7 @@ import { VSBuffer } from '../../../../base/common/buffer.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { showBrowserToast } from '../browser/toasts.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
+import { getNativeOverlayHost } from '../../../../base/browser/nativeOverlayHost.js';
 
 class WorkbenchNativeHostService extends NativeHostService {
 
@@ -71,7 +72,9 @@ class WorkbenchHostService extends Disposable implements IHostService {
 	readonly onDidChangeFocus: Event<boolean>;
 
 	get hasFocus(): boolean {
-		return getActiveDocument().hasFocus();
+		// The native overlay popup is part of this workbench window, so focusing it
+		// must not make the workbench look inactive or close its menus.
+		return getActiveDocument().hasFocus() || !!getNativeOverlayHost()?.hasFocus;
 	}
 
 	async hadLastFocus(): Promise<boolean> {

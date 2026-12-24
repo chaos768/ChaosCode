@@ -292,7 +292,10 @@ export class HoverService extends Disposable implements IHoverService {
 
 		this._lastHoverOptions = options;
 		const trapFocus = options.trapFocus || this._accessibilityService.isScreenReaderOptimized();
-		const activeElement = getActiveElement();
+		const firstTargetElement = 'targetElements' in options.target ? options.target.targetElements[0] : options.target;
+		const activeElement = firstTargetElement && firstTargetElement.ownerDocument.hasFocus()
+			? getActiveElement(firstTargetElement.ownerDocument)
+			: getActiveElement();
 		let lastFocusedElementBeforeOpen: HTMLElement | undefined;
 		// HACK, remove this check when #189076 is fixed
 		if (!skipLastFocusedUpdate) {
@@ -323,7 +326,7 @@ export class HoverService extends Disposable implements IHoverService {
 			if (stackIndex >= 0) {
 				const entry = this._hoverStack[stackIndex];
 				// Restore focus if this hover was focused
-				const hoverWasFocused = isAncestorOfActiveElement(hover.domNode) || (entry.overlayHosted && hover.domNode.ownerDocument.hasFocus());
+				const hoverWasFocused = isAncestorOfActiveElement(hover.domNode) || isAncestor(getActiveElement(hover.domNode.ownerDocument), hover.domNode) || (entry.overlayHosted && hover.domNode.ownerDocument.hasFocus());
 				if (hoverWasFocused && entry.lastFocusedElementBeforeOpen) {
 					entry.lastFocusedElementBeforeOpen.focus();
 				}
@@ -347,7 +350,11 @@ export class HoverService extends Disposable implements IHoverService {
 		// Set the container explicitly to enable aux window support
 		if (!options.container) {
 			const targetElement = isHTMLElement(options.target) ? options.target : options.target.targetElements[0];
-			options.container = this._layoutService.getContainer(getWindow(targetElement));
+			const overlayHost = getNativeOverlayHost();
+			if (overlayHost?.isOverlayElement(targetElement)) {
+				options.container = overlayHost.getOverlayContainer();
+			}
+			options.container ??= this._layoutService.getContainer(getWindow(targetElement));
 		}
 
 		hoverDisposables.add(addDisposableListener(getWindow(options.container).document, EventType.MOUSE_DOWN, e => {
@@ -374,7 +381,6 @@ export class HoverService extends Disposable implements IHoverService {
 			}
 		}
 
-		const firstTargetElement = 'targetElements' in options.target ? options.target.targetElements[0] : options.target;
 		const targetWindow = getWindow(firstTargetElement);
 		if ('IntersectionObserver' in targetWindow) {
 			const observer = new targetWindow.IntersectionObserver(e => this._intersectionChange(e, hover), { threshold: 0 });
@@ -416,8 +422,12 @@ export class HoverService extends Disposable implements IHoverService {
 
 		// Create a new ContextView for this hover with higher z-index for nested hovers
 		const targetElement = isHTMLElement(options.target) ? options.target : options.target.targetElements[0];
-		const container = options.container ?? this._layoutService.getContainer(getWindow(targetElement));
 		const overlayHost = getNativeOverlayHost();
+		let container = options.container;
+		if (!container && overlayHost?.isOverlayElement(targetElement)) {
+			container = overlayHost.getOverlayContainer();
+		}
+		container ??= this._layoutService.getContainer(getWindow(targetElement));
 		let contextView: ContextView | undefined;
 		let overlayHosted = false;
 		if (overlayHost?.isReady && getWindow(targetElement) === mainWindow && container === this._layoutService.getContainer(mainWindow)) {
@@ -444,8 +454,10 @@ export class HoverService extends Disposable implements IHoverService {
 		contextView.show(delegate);
 		if (overlayHosted) {
 			overlayHost!.refresh();
+		}
+		const hoverDocument = hover.domNode.ownerDocument;
+		if (hoverDocument !== mainWindow.document) {
 			// Keyboard events inside the helper window do not reach the main document.
-			const hoverDocument = hover.domNode.ownerDocument;
 			store.add(addDisposableListener(hoverDocument, EventType.KEY_DOWN, e => this._keyDown(e, hover, !!options.persistence?.hideOnKeyDown)));
 			store.add(addDisposableListener(hoverDocument, EventType.KEY_UP, e => this._keyUp(e, hover)));
 		}

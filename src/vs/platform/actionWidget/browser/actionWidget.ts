@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import * as dom from '../../../base/browser/dom.js';
+import { getNativeOverlayHost } from '../../../base/browser/nativeOverlayHost.js';
 import { ActionBar } from '../../../base/browser/ui/actionbar/actionbar.js';
 import { hasRequiredAncestorClasses, IAnchor } from '../../../base/browser/ui/contextview/contextview.js';
 import { IAction } from '../../../base/common/actions.js';
@@ -122,7 +123,13 @@ export class ActionWidgetService extends Disposable implements IActionWidgetServ
 	}
 
 	hasFocus(user: string): boolean {
-		return this._widgetUser === user && !!this._widgetElement && dom.isAncestorOfActiveElement(this._widgetElement);
+		if (this._widgetUser !== user) {
+			return false;
+		}
+		if (this._widgetElement && dom.isAncestorOfActiveElement(this._widgetElement)) {
+			return true;
+		}
+		return !!getNativeOverlayHost()?.getOverlayContainer()?.querySelector('.tabbed-action-list-overflow-menu');
 	}
 
 	acceptSelected(preview?: boolean) {
@@ -293,6 +300,10 @@ export class ActionWidgetService extends Disposable implements IActionWidgetServ
 				const remainingSuppression = suppressBlurHideUntil - Date.now();
 				if (remainingSuppression > 0) {
 					pendingBlurHide.value = disposableTimeout(runBlurHide, remainingSuppression);
+					return;
+				}
+				// The overflow menu may be hosted in the native overlay window, which still belongs to this widget.
+				if (getNativeOverlayHost()?.getOverlayContainer()?.querySelector('.tabbed-action-list-overflow-menu')) {
 					return;
 				}
 				// Don't hide if focus moved to a hover or submenu that belongs to this action widget

@@ -1065,7 +1065,7 @@ class SubmenuMenuActionViewItem extends BaseMenuActionViewItem {
 		this._register(addDisposableListener(this.element, EventType.KEY_DOWN, e => {
 			const event = new StandardKeyboardEvent(e);
 
-			if (getActiveElement() === this.item) {
+			if (getActiveElement(this.item?.ownerDocument) === this.item) {
 				if (this.isOpenKey(event)) {
 					EventHelper.stop(e, true);
 				}
@@ -1254,7 +1254,7 @@ class SubmenuMenuActionViewItem extends BaseMenuActionViewItem {
 					if (this.mouseOver) {
 						// Check again once the pointer has left the trigger
 						leaveDismissal.schedule();
-					} else if (isAncestor(getActiveElement(), container)) {
+					} else if (isAncestor(getActiveElement(container.ownerDocument), container)) {
 						close();
 					} else {
 						this.cleanupExistingSubmenu(true);

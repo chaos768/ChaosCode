@@ -17,12 +17,13 @@ import { ThemeIcon } from '../../../common/themables.js';
 import { Emitter, Event } from '../../../common/event.js';
 import { KeyCode, KeyMod, ScanCode, ScanCodeUtils } from '../../../common/keyCodes.js';
 import { ResolvedKeybinding } from '../../../common/keybindings.js';
-import { Disposable, DisposableStore, dispose, IDisposable } from '../../../common/lifecycle.js';
+import { Disposable, DisposableStore, dispose, IDisposable, toDisposable } from '../../../common/lifecycle.js';
 import { isLinux, isMacintosh, isNative } from '../../../common/platform.js';
 import * as strings from '../../../common/strings.js';
 import './menubar.css';
 import * as nls from '../../../../nls.js';
 import { mainWindow } from '../../window.js';
+import { getNativeOverlayHost, INativeOverlayAdoption } from '../../nativeOverlayHost.js';
 
 const $ = DOM.$;
 
@@ -66,6 +67,7 @@ export class MenuBar extends Disposable {
 		index: number;
 		holder?: HTMLElement;
 		widget?: Menu;
+		adoption?: INativeOverlayAdoption;
 	} | undefined;
 
 	private focusToReturn: HTMLElement | undefined;
@@ -89,6 +91,7 @@ export class MenuBar extends Disposable {
 	private overflowLayoutScheduled: IDisposable | undefined = undefined;
 
 	private readonly menuDisposables = this._register(new DisposableStore());
+	private skipNextFocusRestore = false;
 
 	constructor(private container: HTMLElement, private options: IMenuBarOptions, private menuStyle: IMenuStyles) {
 		super();
@@ -168,6 +171,11 @@ export class MenuBar extends Disposable {
 
 		this._register(DOM.addDisposableListener(this.container, DOM.EventType.FOCUS_OUT, (e) => {
 			const event = e;
+
+			// The open menu lives in the native overlay window, so moving focus into it blurs this container.
+			if (this.focusedMenu?.adoption && !this.focusedMenu.adoption.isDisposed) {
+				return;
+			}
 
 			// We are losing focus and there is no related target, e.g. webview case
 			if (!event.relatedTarget) {
@@ -295,9 +303,7 @@ export class MenuBar extends Disposable {
 
 				this._register(DOM.addDisposableListener(buttonElement, DOM.EventType.MOUSE_ENTER, () => {
 					if (this.isOpen && !this.isCurrentMenu(menuIndex)) {
-						buttonElement.focus();
-						this.cleanupCustomMenu();
-						this.showCustomMenu(menuIndex, false);
+						this.switchMenu(menuIndex, false);
 					} else if (this.isFocused && !this.isOpen) {
 						this.focusedMenu = { index: menuIndex };
 						buttonElement.focus();
@@ -404,9 +410,7 @@ export class MenuBar extends Disposable {
 
 		this._register(DOM.addDisposableListener(buttonElement, DOM.EventType.MOUSE_ENTER, () => {
 			if (this.isOpen && !this.isCurrentMenu(MenuBar.OVERFLOW_INDEX)) {
-				this.overflowMenu.buttonElement.focus();
-				this.cleanupCustomMenu();
-				this.showCustomMenu(MenuBar.OVERFLOW_INDEX, false);
+				this.switchMenu(MenuBar.OVERFLOW_INDEX, false);
 			} else if (this.isFocused && !this.isOpen) {
 				this.focusedMenu = { index: MenuBar.OVERFLOW_INDEX };
 				buttonElement.focus();
@@ -779,8 +783,7 @@ export class MenuBar extends Disposable {
 				}
 
 				if (this.focusedMenu) {
-					this.cleanupCustomMenu();
-					this.showCustomMenu(this.focusedMenu.index, this.openedViaKeyboard);
+					this.switchMenu(this.focusedMenu.index, this.openedViaKeyboard);
 				}
 				break;
 		}
@@ -842,8 +845,7 @@ export class MenuBar extends Disposable {
 		}
 
 		if (this.isOpen) {
-			this.cleanupCustomMenu();
-			this.showCustomMenu(newFocusedIndex);
+			this.switchMenu(newFocusedIndex);
 		} else if (this.isFocused) {
 			this.focusedMenu.index = newFocusedIndex;
 			if (newFocusedIndex === MenuBar.OVERFLOW_INDEX) {
@@ -871,8 +873,7 @@ export class MenuBar extends Disposable {
 		}
 
 		if (this.isOpen) {
-			this.cleanupCustomMenu();
-			this.showCustomMenu(newFocusedIndex);
+			this.switchMenu(newFocusedIndex);
 		} else if (this.isFocused) {
 			this.focusedMenu.index = newFocusedIndex;
 			if (newFocusedIndex === MenuBar.OVERFLOW_INDEX) {
@@ -933,8 +934,7 @@ export class MenuBar extends Disposable {
 			if (this.isCurrentMenu(menuIndex)) {
 				this.setUnfocusedState();
 			} else {
-				this.cleanupCustomMenu();
-				this.showCustomMenu(menuIndex, this.openedViaKeyboard);
+				this.switchMenu(menuIndex, this.openedViaKeyboard);
 			}
 		} else {
 			this.focusedMenu = { index: menuIndex };
@@ -996,28 +996,106 @@ export class MenuBar extends Disposable {
 		return this.focusedMenu.index === menuIndex;
 	}
 
-	private cleanupCustomMenu(): void {
+	private switchMenu(menuIndex: number, selectFirst = true): void {
+		const host = getNativeOverlayHost();
+		const run = () => {
+			this.cleanupCustomMenu(false);
+			this.showCustomMenu(menuIndex, selectFirst);
+		};
+		if (host?.isReady) {
+			host.runWithoutRefresh(run);
+		} else {
+			run();
+		}
+	}
+
+	private cleanupCustomMenu(refocus = true): void {
 		this.container.classList.remove('menu-open');
 
 		if (this.focusedMenu) {
+			const index = this.focusedMenu.index;
+			const buttonElement = index === MenuBar.OVERFLOW_INDEX ? this.overflowMenu.buttonElement : this.menus[index]?.buttonElement;
 			// Remove focus from the menus first
-			if (this.focusedMenu.index === MenuBar.OVERFLOW_INDEX) {
-				this.overflowMenu.buttonElement.focus();
-			} else {
-				this.menus[this.focusedMenu.index].buttonElement?.focus();
+			if (refocus && !this.skipNextFocusRestore) {
+				if (index === MenuBar.OVERFLOW_INDEX) {
+					this.overflowMenu.buttonElement.focus();
+				} else {
+					this.menus[index].buttonElement?.focus();
+				}
 			}
+			this.skipNextFocusRestore = false;
 
-			if (this.focusedMenu.holder) {
-				this.focusedMenu.holder.parentElement?.classList.remove('open');
+			buttonElement?.classList.remove('open');
 
-				this.focusedMenu.holder.remove();
+			const holder = this.focusedMenu.holder;
+			const adoption = this.focusedMenu.adoption;
+			if (adoption && !adoption.isDisposed) {
+				adoption.dispose();
+			}
+			if (holder) {
+				holder.remove();
 			}
 
 			this.focusedMenu.widget?.dispose();
 
-			this.focusedMenu = { index: this.focusedMenu.index };
+			this.focusedMenu = { index };
 		}
 		this.menuDisposables.clear();
+	}
+
+	private installOverlayMenuHandlers(holder: HTMLElement, adoption: INativeOverlayAdoption): void {
+		// Left/Right and Alt mnemonics normally reach the menubar in the main window.
+		this.menuDisposables.add(DOM.addDisposableListener(holder, DOM.EventType.KEY_DOWN, (e: KeyboardEvent) => {
+			const event = new StandardKeyboardEvent(e);
+			if (event.equals(KeyCode.LeftArrow)) {
+				this.focusPrevious();
+				event.preventDefault();
+				event.stopPropagation();
+			} else if (event.equals(KeyCode.RightArrow)) {
+				this.focusNext();
+				event.preventDefault();
+				event.stopPropagation();
+			} else if (!this.isOpen && this.options.enableMnemonics && e.altKey && !e.ctrlKey && !e.defaultPrevented) {
+				const key = e.key.toLocaleLowerCase();
+				const menuIndex = this.mnemonics.get(key);
+				if (menuIndex !== undefined) {
+					this.mnemonicsInUse = true;
+					this.updateMnemonicVisibility(true);
+					this.onMenuTriggered(menuIndex, false);
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}
+		}));
+		const overlayWindow = DOM.getWindow(holder);
+		const parentDocument = DOM.getWindow(this.container).document;
+		let overlayBlurTimer: number | undefined;
+		const onOverlayBlur = () => {
+			if (overlayBlurTimer !== undefined) {
+				overlayWindow.clearTimeout(overlayBlurTimer);
+			}
+			// Activating the parent window delivers the overlay blur a few milliseconds before the parent focus event,
+			// so give the parent a chance to take focus before treating this as the application losing focus.
+			overlayBlurTimer = overlayWindow.setTimeout(() => {
+				overlayBlurTimer = undefined;
+				if (adoption.isDisposed || this.focusedMenu?.adoption !== adoption) {
+					return;
+				}
+				if (overlayWindow.document.hasFocus() || parentDocument.hasFocus()) {
+					return;
+				}
+				// The application lost focus (e.g. Alt+Tab): close the menu without taking focus back.
+				this.skipNextFocusRestore = true;
+				this.setUnfocusedState();
+			}, 50);
+		};
+		overlayWindow.addEventListener('blur', onOverlayBlur);
+		this.menuDisposables.add(toDisposable(() => {
+			if (overlayBlurTimer !== undefined) {
+				overlayWindow.clearTimeout(overlayBlurTimer);
+			}
+			overlayWindow.removeEventListener('blur', onOverlayBlur);
+		}));
 	}
 
 	private showCustomMenu(menuIndex: number, selectFirst = true): void {
@@ -1073,6 +1151,19 @@ export class MenuBar extends Disposable {
 			horizontal: this.options.compactMode?.horizontal === HorizontalDirection.Left ? 'nearestEnd' : 'nearest',
 			vertical: this.options.compactMode?.vertical === VerticalDirection.Above ? 'nearestEnd' : 'nearest'
 		});
+		const host = getNativeOverlayHost();
+		const adoption = host?.isReady ? host.adopt(menuHolder, { mode: 'focus' }) : undefined;
+		this.focusedMenu = {
+			index: actualMenuIndex,
+			holder: menuHolder,
+			widget: menuWidget,
+			adoption
+		};
+
+		if (adoption) {
+			this.installOverlayMenuHandlers(menuHolder, adoption);
+		}
+
 		this.menuDisposables.add(menuWidget.onDidCancel(() => {
 			this.focusState = MenubarState.FOCUSED;
 		}));
@@ -1082,11 +1173,5 @@ export class MenuBar extends Disposable {
 		} else {
 			menuWidget.focus(selectFirst);
 		}
-
-		this.focusedMenu = {
-			index: actualMenuIndex,
-			holder: menuHolder,
-			widget: menuWidget
-		};
 	}
 }

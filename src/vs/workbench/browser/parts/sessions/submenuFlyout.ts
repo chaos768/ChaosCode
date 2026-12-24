@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { addDisposableListener, EventHelper, EventType, getActiveElement, getWindow, isAncestor, isHTMLElement } from '../../../../base/browser/dom.js';
+import { getNativeOverlayHost } from '../../../../base/browser/nativeOverlayHost.js';
+import { mainWindow } from '../../../../base/browser/window.js';
 import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
 import { AnchorAlignment, AnchorAxisAlignment } from '../../../../base/browser/ui/contextview/contextview.js';
 import { Menu } from '../../../../base/browser/ui/menu/menu.js';
@@ -14,7 +16,7 @@ import { Emitter, Event } from '../../../../base/common/event.js';
 import { ResolvedKeybinding } from '../../../../base/common/keybindings.js';
 import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { getMenuActionGroupTitle } from '../../../../platform/actions/common/actions.js';
-import { IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
+import { IContextViewDelegate, IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
 import { defaultMenuStyles } from '../../../../platform/theme/browser/defaultStyles.js';
 
 export interface ISubmenuFlyoutOptions {
@@ -49,6 +51,7 @@ export class SubmenuFlyout extends Disposable {
 
 	private readonly flyout = this._register(new MutableDisposable());
 	private menu: Menu | undefined;
+	private overlayView: { close(): void; setMode?(mode: 'interactive' | 'focus'): void } | undefined;
 	private readonly showScheduler = this._register(new RunOnceScheduler(() => this.show(false), SubmenuFlyout.SHOW_DELAY));
 	private readonly hideScheduler = this._register(new RunOnceScheduler(() => this.flyout.clear(), SubmenuFlyout.HIDE_DELAY));
 
@@ -98,6 +101,7 @@ export class SubmenuFlyout extends Disposable {
 		if (this.isOpen) {
 			if (focus) {
 				this.menu?.focus(true);
+				this.overlayView?.setMode?.('focus');
 			}
 			return;
 		}
@@ -105,10 +109,10 @@ export class SubmenuFlyout extends Disposable {
 		const { anchor, closeKeys } = this.options;
 		const actions = this.options.getActions();
 		const actionRunner = this.options.getActionRunner();
-		const focusToReturn = getActiveElement();
+		const focusToReturn = getActiveElement(anchor.ownerDocument);
 		let flyoutContainer: HTMLElement | undefined;
 		let returnFocusToAnchor = false;
-		const view = this.contextViewService.showContextView({
+		const delegate: IContextViewDelegate = {
 			getAnchor: () => anchor,
 			anchorAxisAlignment: AnchorAxisAlignment.HORIZONTAL,
 			anchorAlignment: this.options.anchorAlignment,
@@ -165,12 +169,22 @@ export class SubmenuFlyout extends Disposable {
 				// Hovering the flyout moves focus into it; give focus back instead of losing it with the menu.
 				if (returnFocusToAnchor) {
 					anchor.focus();
-				} else if (flyoutContainer && isAncestor(getActiveElement(), flyoutContainer) && isHTMLElement(focusToReturn) && focusToReturn.isConnected) {
+				} else if (flyoutContainer && isAncestor(getActiveElement(flyoutContainer.ownerDocument), flyoutContainer) && isHTMLElement(focusToReturn) && focusToReturn.isConnected) {
 					focusToReturn.focus();
 				}
 			},
+		};
+		let view: { close(): void } | undefined;
+		const overlayHost = getNativeOverlayHost();
+		if (overlayHost?.isReady && anchor.ownerDocument === mainWindow.document) {
+			this.overlayView = overlayHost.showOverlayContextView(delegate, focus ? 'focus' : 'interactive');
+			view = this.overlayView;
+		}
+		view ??= this.contextViewService.showContextView(delegate);
+		this.flyout.value = toDisposable(() => {
+			this.overlayView = undefined;
+			view!.close();
 		});
-		this.flyout.value = toDisposable(() => view.close());
 		anchor.setAttribute('aria-expanded', 'true');
 		anchor.classList.add('submenu-open');
 		this._onDidChangeOpen.fire(true);

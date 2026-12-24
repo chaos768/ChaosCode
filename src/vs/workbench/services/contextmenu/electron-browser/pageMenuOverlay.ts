@@ -5,16 +5,23 @@
 
 import { Menu } from '../../../../base/browser/ui/menu/menu.js';
 import { defaultMenuStyles } from '../../../../platform/theme/browser/defaultStyles.js';
-import { ContextView, ContextViewDOMPosition } from '../../../../base/browser/ui/contextview/contextview.js';
+import { ContextView, ContextViewDOMPosition, IDelegate } from '../../../../base/browser/ui/contextview/contextview.js';
 import { cloneGlobalStylesheets, isGlobalStylesheet } from '../../../../base/browser/domStylesheets.js';
 import { mainWindow, ensureCodeWindow } from '../../../../base/browser/window.js';
+import { getZoomFactor, onDidChangeZoomLevel } from '../../../../base/browser/browser.js';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { ipcRenderer } from '../../../../base/parts/sandbox/electron-browser/globals.js';
 import type { IContextViewDelegate, IContextViewService, IOpenContextView } from '../../../../platform/contextview/browser/contextView.js';
-import { clearNativeOverlayHost, INativeOverlayAdoption, INativeOverlayAdoptOptions, INativeOverlayHost, NativeOverlayMode } from '../../../../platform/contextview/browser/nativeOverlayHost.js';
+import { clearNativeOverlayHost, INativeOverlayAdoption, INativeOverlayAdoptOptions, INativeOverlayHost, NativeOverlayMode } from '../../../../base/browser/nativeOverlayHost.js';
+import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
+import { isEditableElement } from '../../../../base/browser/dom.js';
+import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
+import { IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { InputFocusedContext } from '../../../../platform/contextkey/common/contextkeys.js';
 
 const ticketChannel = 'vscode:pageMenuTicket';
 const shapeChannel = 'vscode:pageMenuShape';
+const zoomChannel = 'vscode:pageMenuZoom';
 const styleTimeout = 2500;
 const prewarmDelay = 400;
 const maxRegions = 64;
@@ -34,6 +41,26 @@ body { clip-path: none !important; }
 .chaos-page-overlay-layer.monaco-editor { background-color: transparent !important; color: var(--vscode-editor-foreground); contain: none !important; }
 .chaos-page-overlay-layer.chaos-page-overlay-offset { inset: auto !important; width: 0 !important; height: 0 !important; }
 .chaos-page-overlay-adopted { pointer-events: auto !important; }
+.chaos-page-overlay-layer > .menubar-menu-items-holder { position: fixed !important; z-index: 2000 !important; }
+.chaos-page-overlay-layer > .menubar-menu-items-holder.monaco-menu-container { outline: 0 !important; border: none !important; }
+.chaos-page-overlay-layer > .menubar-menu-items-holder.monaco-menu-container :focus { outline: 0 !important; }
+.chaos-page-overlay-layer > .tabbed-action-list-overflow-menu { position: fixed !important; z-index: 2000 !important; }
+.chaos-page-overlay-root > .context-view.monaco-menu-container:not(.monaco-submenu) > .monaco-scrollable-element,
+.chaos-page-overlay-root > .chaos-page-overlay-layer > .monaco-menu-container:not(.monaco-submenu) > .monaco-scrollable-element {
+	animation: chaos-overlay-popup-open 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards !important;
+	transform-origin: top left;
+}
+.chaos-page-overlay-root > .context-view.monaco-menu-container.right:not(.monaco-submenu) > .monaco-scrollable-element { transform-origin: top right; }
+.chaos-page-overlay-root > .context-view.monaco-menu-container.top:not(.monaco-submenu) > .monaco-scrollable-element { transform-origin: bottom left; }
+.chaos-page-overlay-root > .context-view.monaco-menu-container.top.right:not(.monaco-submenu) > .monaco-scrollable-element { transform-origin: bottom right; }
+.chaos-page-overlay-root .quick-input-widget:not(.quick-input-widget-overlay) {
+	animation: chaos-overlay-popup-open 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards !important;
+	transform-origin: top center;
+}
+@keyframes chaos-overlay-popup-open {
+	0% { opacity: 0; transform: scale(0.97); }
+	100% { opacity: 1; transform: scale(1); }
+}
 `;
 
 interface IAdoptionRecord {
@@ -55,6 +82,7 @@ interface IHoverView {
 /** One shaped native window per workbench, hosting menus, hovers and adopted popup DOM. */
 export class PageMenuOverlay implements IContextViewService, INativeOverlayHost {
 	declare readonly _serviceBrand: undefined;
+	private inputFocusedKey?: IContextKey<boolean>;
 	private child?: Window;
 	private root?: HTMLElement;
 	private view?: ContextView;
@@ -73,13 +101,53 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 	private readonly adoptions = new Map<HTMLElement, IAdoptionRecord>();
 	private revision = 0;
 	private active = false;
+	private contextViewMode: NativeOverlayMode = 'passive';
 	private suppressHideRefresh = false;
+	private refreshSuspended = 0;
+	private pendingRefresh = false;
+	private pendingRefreshForce = false;
 	private releasing = false;
 	private lastShape = '';
 	private disposed = false;
 
+	constructor(
+		private readonly keybindingService?: IKeybindingService,
+		contextKeyService?: IContextKeyService,
+	) {
+		if (contextKeyService) {
+			this.inputFocusedKey = InputFocusedContext.bindTo(contextKeyService);
+		}
+	}
+
 	get isReady(): boolean {
 		return !this.disposed && !!this.child && !this.child.closed && !!this.root && !!this.view;
+	}
+
+	get hasFocus(): boolean {
+		return !this.disposed && !!this.child && !this.child.closed && this.child.document.visibilityState !== 'hidden' && this.child.document.hasFocus();
+	}
+
+	isOverlayElement(element: Node | null | undefined): boolean {
+		return !!element && !!this.child && !this.child.closed && element.ownerDocument === this.child.document;
+	}
+
+	getOverlayContainer(): HTMLElement | undefined {
+		return this.isReady ? this.root : undefined;
+	}
+
+	runWithoutRefresh(run: () => void): void {
+		this.refreshSuspended++;
+		try {
+			run();
+		} finally {
+			this.refreshSuspended--;
+			if (!this.refreshSuspended && this.pendingRefresh) {
+				const force = this.pendingRefreshForce;
+				this.pendingRefresh = false;
+				this.pendingRefreshForce = false;
+				this.updateShape(true, force);
+			}
+		}
 	}
 
 	/** Create the hidden helper window ahead of the first popup so showing is instant. */
@@ -117,6 +185,8 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 
 	cancel(): void {
 		this.revision++;
+		this.active = false;
+		this.contextViewMode = 'passive';
 		this.hideContextView(true);
 		if (!this.suppressHideRefresh) {
 			this.refresh();
@@ -178,9 +248,36 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		}
 		this.child = child;
 		ensureCodeWindow(child, -mainWindow.vscodeWindowId);
+		this.syncZoom();
 		Menu.ensureGlobalStyleSheet(defaultMenuStyles);
 
 		const doc = child.document;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.defaultPrevented || e.isComposing || !this.keybindingService) {
+				return;
+			}
+			const keyEvent = new StandardKeyboardEvent(e);
+			if (this.keybindingService.dispatchEvent(keyEvent, e.target as HTMLElement)) {
+				keyEvent.preventDefault();
+			}
+		};
+		const onFocusIn = (e: FocusEvent) => {
+			const target = e.target as Node | null;
+			if (this.inputFocusedKey && target && target.nodeType === 1) {
+				this.inputFocusedKey.set(isEditableElement(target as Element));
+			}
+		};
+		const onChildBlur = () => {
+			mainWindow.setTimeout(() => {
+				if (this.releasing || this.disposed || !this.child || this.child.closed || this.child.document.hasFocus() || !this.inputFocusedKey) {
+					return;
+				}
+				this.inputFocusedKey.set(mainWindow.document.hasFocus() && !!mainWindow.document.activeElement && isEditableElement(mainWindow.document.activeElement));
+			}, 0);
+		};
+		child.addEventListener('keydown', onKeyDown);
+		doc.addEventListener('focusin', onFocusIn, true);
+		child.addEventListener('blur', onChildBlur);
 		const injectedStyle = this.injectedStyle = doc.createElement('style');
 		injectedStyle.textContent = overlayCss;
 		injectedStyle.setAttribute('data-chaos-overlay-style', '');
@@ -217,6 +314,13 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 			appearance.observe(workbench, { attributes: true, attributeFilter: ['class', 'style'] });
 		}
 		const refreshShape = () => this.refresh(true);
+		const onPopupAnimationEnd = (e: AnimationEvent) => {
+			if (e.animationName === 'chaos-overlay-popup-open') {
+				this.refresh(true);
+			}
+		};
+		root.addEventListener('animationend', onPopupAnimationEnd, true);
+		root.addEventListener('animationcancel', onPopupAnimationEnd, true);
 		const cancel = () => this.cancel();
 		const blurThenRefresh = () => {
 			mainWindow.setTimeout(() => {
@@ -232,6 +336,12 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		child.addEventListener('resize', refreshShape);
 		child.addEventListener('blur', blurThenRefresh);
 		child.addEventListener('pagehide', cancel);
+		const zoomListener = onDidChangeZoomLevel(windowId => {
+			if (windowId === mainWindow.vscodeWindowId) {
+				this.syncZoom();
+			}
+		});
+		this.resources.add(zoomListener);
 		this.resources.add({ dispose: () => {
 			shape.disconnect();
 			appearance.disconnect();
@@ -250,8 +360,21 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 			child.removeEventListener('resize', refreshShape);
 			child.removeEventListener('blur', blurThenRefresh);
 			child.removeEventListener('pagehide', cancel);
+			root.removeEventListener('animationend', onPopupAnimationEnd, true);
+			root.removeEventListener('animationcancel', onPopupAnimationEnd, true);
+			child.removeEventListener('keydown', onKeyDown);
+			doc.removeEventListener('focusin', onFocusIn, true);
+			child.removeEventListener('blur', onChildBlur);
 		} });
+		this.syncZoom();
 		return true;
+	}
+
+	private syncZoom(): void {
+		if (this.releasing || this.disposed || !this.child || this.child.closed) {
+			return;
+		}
+		ipcRenderer.send(zoomChannel, getZoomFactor(mainWindow));
 	}
 
 	private scheduleAppearance(): void {
@@ -417,6 +540,39 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		return false;
 	}
 
+	/** Layout box ignoring a scale-only open animation, so the native shape never lags behind the scaled content. */
+	private layoutRect(element: HTMLElement): { left: number; top: number; right: number; bottom: number; x: number; y: number; width: number; height: number } {
+		const rect = element.getBoundingClientRect();
+		const view = element.ownerDocument.defaultView;
+		if (!view) {
+			return rect;
+		}
+		const style = view.getComputedStyle(element);
+		if (!style.transform || style.transform === 'none') {
+			return rect;
+		}
+		const matrix = new DOMMatrixReadOnly(style.transform);
+		const scaleX = matrix.a;
+		const scaleY = matrix.d;
+		if (Math.abs(matrix.b) > 0.001 || Math.abs(matrix.c) > 0.001 || Math.abs(matrix.e) > 0.001 || Math.abs(matrix.f) > 0.001 || !(scaleX > 0) || !(scaleY > 0)) {
+			return rect;
+		}
+		const layoutWidth = rect.width / scaleX;
+		const layoutHeight = rect.height / scaleY;
+		const origin = style.transformOrigin.split(' ');
+		const resolveOrigin = (value: string | undefined, size: number): number => {
+			if (!value) {
+				return 0;
+			}
+			return value.endsWith('%') ? parseFloat(value) / 100 * size : parseFloat(value) || 0;
+		};
+		const originX = resolveOrigin(origin[0], layoutWidth);
+		const originY = resolveOrigin(origin[1], layoutHeight);
+		const x = rect.x - originX * (1 - scaleX);
+		const y = rect.y - originY * (1 - scaleY);
+		return { x, y, left: x, top: y, width: layoutWidth, height: layoutHeight, right: x + layoutWidth, bottom: y + layoutHeight };
+	}
+
 	private collectRect(element: HTMLElement, regions: { x: number; y: number; width: number; height: number }[], seen: Set<string>, viewportWidth: number, viewportHeight: number): boolean {
 		if (!element.isConnected || regions.length >= maxRegions) {
 			return false;
@@ -424,7 +580,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		if (!element.checkVisibility({ visibilityProperty: true })) {
 			return false;
 		}
-		const rect = element.getBoundingClientRect();
+		const rect = this.layoutRect(element);
 		if (!(rect.width > 0) || !(rect.height > 0) || rect.right <= 0 || rect.bottom <= 0 || rect.left >= viewportWidth || rect.top >= viewportHeight) {
 			return false;
 		}
@@ -441,10 +597,20 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 	}
 
 	refresh(force = false): void {
+		if (this.refreshSuspended) {
+			this.pendingRefresh = true;
+			this.pendingRefreshForce ||= force;
+			return;
+		}
 		this.updateShape(true, force);
 	}
 
 	private updateShape(immediate: boolean, force = false): void {
+		if (this.refreshSuspended) {
+			this.pendingRefresh = true;
+			this.pendingRefreshForce ||= force;
+			return;
+		}
 		if (this.releasing || !this.root || !this.child || this.child.closed) {
 			return;
 		}
@@ -491,7 +657,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 			}
 		}
 
-		const mode: NativeOverlayMode = this.active || this.hasFocusWithin() ? 'focus' : hasHover ? 'interactive' : 'passive';
+		const mode: NativeOverlayMode = this.active || this.hasFocusWithin() ? 'focus' : this.contextViewMode === 'interactive' || hasHover ? 'interactive' : 'passive';
 		const next = JSON.stringify([regions, viewportWidth, viewportHeight, mode]);
 		if (!force && this.lastShape === next) {
 			return;
@@ -608,13 +774,26 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 	}
 
 	showContextView(delegate: IContextViewDelegate): IOpenContextView {
+		return this.showContextViewInternal(delegate, 'focus');
+	}
+
+	showOverlayContextView(delegate: IDelegate, mode: 'interactive' | 'focus' = 'focus'): { close(): void; setMode(mode: 'interactive' | 'focus'): void } | undefined {
+		if (!this.isReady || !this.view) {
+			return undefined;
+		}
+		return this.showContextViewInternal(delegate, mode);
+	}
+
+	private showContextViewInternal(delegate: IDelegate, mode: 'interactive' | 'focus'): IOpenContextView & { setMode(mode: 'interactive' | 'focus'): void } {
 		const view = this.view!;
 		const revision = this.revision;
 		const menuToken = ++this.menuToken;
-		this.active = true;
+		this.active = mode === 'focus';
+		this.contextViewMode = mode;
 		view.show({ ...delegate, closeAnimation: undefined, onHide: data => {
 			if (this.menuToken === menuToken) {
 				this.active = false;
+				this.contextViewMode = 'passive';
 				if (!this.suppressHideRefresh) {
 					this.refresh();
 				}
@@ -622,7 +801,16 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 			delegate.onHide?.(data);
 		} });
 		this.refresh();
-		return { close: () => { if (revision === this.revision) { this.hideContextView(); } } };
+		return {
+			close: () => { if (revision === this.revision) { this.hideContextView(); } },
+			setMode: nextMode => {
+				if (this.menuToken === menuToken) {
+					this.active = nextMode === 'focus';
+					this.contextViewMode = nextMode;
+					this.refresh();
+				}
+			},
+		};
 	}
 
 	getContextViewElement(): HTMLElement { return this.view!.getViewElement(); }
@@ -632,6 +820,7 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 	private release(): void {
 		this.releasing = true;
 		this.active = false;
+		this.contextViewMode = 'passive';
 		if (this.prewarmTimer !== undefined) {
 			mainWindow.clearTimeout(this.prewarmTimer);
 			this.prewarmTimer = undefined;
@@ -673,7 +862,12 @@ export class PageMenuOverlay implements IContextViewService, INativeOverlayHost 
 		this.root = undefined;
 		this.injectedStyle = undefined;
 		this.styleClones.clear();
+		if (this.inputFocusedKey) {
+			this.inputFocusedKey.set(mainWindow.document.hasFocus() && !!mainWindow.document.activeElement && isEditableElement(mainWindow.document.activeElement));
+		}
 		this.lastShape = '';
+		this.pendingRefresh = false;
+		this.pendingRefreshForce = false;
 		this.releasing = false;
 		if (child && !child.closed) {
 			child.close();

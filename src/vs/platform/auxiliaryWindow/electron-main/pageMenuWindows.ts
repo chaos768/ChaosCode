@@ -9,6 +9,7 @@ import { validatedIpcMain } from '../../../base/parts/ipc/electron-main/ipcMain.
 
 const ticketChannel = 'vscode:pageMenuTicket';
 const shapeChannel = 'vscode:pageMenuShape';
+const zoomChannel = 'vscode:pageMenuZoom';
 const menuPrefix = 'chaos-page-menu-';
 const maxRegions = 64;
 
@@ -21,22 +22,16 @@ function parseMode(value: unknown, regionCount: number): OverlayMode {
 	return regionCount ? 'interactive' : 'passive';
 }
 
-function hideChild(child: BrowserWindow, parent: BrowserWindow): void {
-	if (child.isDestroyed()) {
-		return;
-	}
-	const restoreFocus = !parent.isDestroyed() && child.isFocused() && parent.isVisible() && !parent.isMinimized();
-	child.hide();
-	if (restoreFocus) {
-		parent.focus();
-	}
-}
+// The helper window stays visible for its whole lifetime with a 1x1 transparent shape.
+// Hiding and showing it again would make Windows replay its native window-open animation.
+const hiddenShape: Electron.Rectangle[] = [{ x: 0, y: 0, width: 1, height: 1 }];
 
 /** Only a registered workbench can request a single-use child of its own window. */
 export class PageMenuWindows {
 	private readonly tickets = new WeakMap<WebContents, string>();
 	private readonly children = new WeakMap<WebContents, BrowserWindow>();
 	private readonly modes = new WeakMap<BrowserWindow, OverlayMode>();
+	private readonly zoomFactors = new WeakMap<WebContents, number>();
 	private readonly opening = new Set<number>();
 
 	constructor(private readonly isWorkbench: (owner: WebContents) => boolean) {
@@ -58,8 +53,7 @@ export class PageMenuWindows {
 			}
 			const mode = parseMode(requestedMode, regions.length);
 			if (!regions.length || regions.length > maxRegions || !parent.isVisible() || parent.isMinimized()) {
-				this.modes.delete(child);
-				hideChild(child, parent);
+				this.hideChild(child, parent);
 				return;
 			}
 			const bounds = parent.getContentBounds();
@@ -80,8 +74,7 @@ export class PageMenuWindows {
 				}
 			}
 			if (!shape.length || (!parent.isFocused() && !child.isFocused())) {
-				this.modes.delete(child);
-				hideChild(child, parent);
+				this.hideChild(child, parent);
 				return;
 			}
 			child.setShape(shape);
@@ -93,17 +86,45 @@ export class PageMenuWindows {
 			const previousMode = this.modes.get(child) ?? 'passive';
 			this.modes.set(child, mode);
 			if (!child.isVisible()) {
-				if (mode === 'focus') {
-					child.show();
-				} else {
-					child.showInactive();
+				child.showInactive();
+			}
+			if (mode === 'focus') {
+				// Only take focus when entering focus mode; never steal it back when the user activates the parent window.
+				if (previousMode !== 'focus') {
+					child.focus();
 				}
-			} else if (mode === 'focus' && previousMode !== 'focus' && !child.isFocused()) {
-				child.focus();
-			} else if (previousMode === 'focus' && mode !== 'focus' && child.isFocused()) {
+			} else if (previousMode === 'focus' && child.isFocused()) {
 				parent.focus();
 			}
 		});
+		validatedIpcMain.on(zoomChannel, (event, zoomFactor: number) => {
+			const owner = event.sender;
+			if (event.senderFrame !== owner.mainFrame || typeof zoomFactor !== 'number' || !Number.isFinite(zoomFactor) || zoomFactor <= 0 || zoomFactor > 10) {
+				return;
+			}
+			this.zoomFactors.set(owner, zoomFactor);
+			const child = this.children.get(owner);
+			if (child && !child.isDestroyed()) {
+				child.webContents.setZoomFactor(zoomFactor);
+			}
+		});
+	}
+
+	private hideChild(child: BrowserWindow, parent: BrowserWindow): void {
+		if (child.isDestroyed()) {
+			return;
+		}
+		const restoreFocus = !parent.isDestroyed() && child.isFocused() && parent.isVisible() && !parent.isMinimized();
+		const hadContent = this.modes.delete(child);
+		if (hadContent) {
+			child.setIgnoreMouseEvents(true, { forward: true });
+			if (!child.isDestroyed()) {
+				child.setShape(hiddenShape);
+			}
+		}
+		if (restoreFocus) {
+			parent.focus();
+		}
 	}
 
 	isOpeningChild(contents: WebContents): boolean {
@@ -120,6 +141,7 @@ export class PageMenuWindows {
 		}
 		this.tickets.delete(owner);
 		this.children.get(owner)?.destroy();
+		const zoomFactor = this.zoomFactors.get(owner) ?? owner.getZoomFactor();
 		const frame = owner.mainFrame.frameTreeNodeId;
 		this.opening.add(frame);
 		const onChild = (child: BrowserWindow, created: Electron.DidCreateWindowDetails) => {
@@ -129,13 +151,21 @@ export class PageMenuWindows {
 			this.opening.delete(frame);
 			this.children.set(owner, child);
 			child.setMenu(null);
-			child.webContents.setZoomFactor(owner.getZoomFactor());
+			child.webContents.setZoomFactor(zoomFactor);
 			child.setBounds(parent.getContentBounds());
+			child.setShape(hiddenShape);
+			child.setIgnoreMouseEvents(true, { forward: true });
 			child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			child.showInactive();
 			const syncBounds = () => {
-				if (!child.isDestroyed() && !parent.isDestroyed()) {
-					child.setBounds(parent.getContentBounds());
+				if (child.isDestroyed() || parent.isDestroyed() || parent.isMinimized() || !parent.isVisible()) {
+					return;
 				}
+				const bounds = parent.getContentBounds();
+				if (bounds.width <= 0 || bounds.height <= 0) {
+					return;
+				}
+				child.setBounds(bounds);
 			};
 			const syncZoom = () => {
 				if (!child.isDestroyed() && !owner.isDestroyed()) {
@@ -143,9 +173,17 @@ export class PageMenuWindows {
 				}
 			};
 			const onMinimize = () => {
-				if (!child.isDestroyed()) {
-					this.modes.delete(child);
-					child.hide();
+				if (!child.isDestroyed() && !parent.isDestroyed()) {
+					this.hideChild(child, parent);
+				}
+			};
+			const showEmpty = () => {
+				if (child.isDestroyed() || parent.isDestroyed() || parent.isMinimized()) {
+					return;
+				}
+				syncBounds();
+				if (!child.isVisible()) {
+					child.showInactive();
 				}
 			};
 			const destroy = () => {
@@ -158,6 +196,8 @@ export class PageMenuWindows {
 			parent.on('resize', syncBounds);
 			parent.on('move', syncBounds);
 			parent.on('minimize', onMinimize);
+			parent.on('restore', showEmpty);
+			parent.on('show', showEmpty);
 			owner.on('zoom-changed', syncZoom);
 			child.once('closed', () => {
 				this.children.delete(owner);
@@ -167,6 +207,8 @@ export class PageMenuWindows {
 				parent.removeListener('resize', syncBounds);
 				parent.removeListener('move', syncBounds);
 				parent.removeListener('minimize', onMinimize);
+				parent.removeListener('restore', showEmpty);
+				parent.removeListener('show', showEmpty);
 				owner.removeListener('zoom-changed', syncZoom);
 			});
 		};
@@ -178,7 +220,7 @@ export class PageMenuWindows {
 		return { action: 'allow', overrideBrowserWindowOptions: {
 			parent, ...parent.getContentBounds(), frame: false, show: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
 			skipTaskbar: true, resizable: false, fullscreenable: false, minimizable: false, maximizable: false,
-			webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true, zoomFactor: owner.getZoomFactor() }
+			webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true, zoomFactor }
 		} };
 	}
 }

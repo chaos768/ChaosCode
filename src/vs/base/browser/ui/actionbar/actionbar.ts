@@ -295,7 +295,7 @@ export class ActionBar extends Disposable implements IActionRunner {
 	private updateFocusedItem(): void {
 		for (let i = 0; i < this.actionsList.children.length; i++) {
 			const elem = this.actionsList.children[i];
-			if (DOM.isAncestor(DOM.getActiveElement(), elem)) {
+			if (DOM.isAncestor(DOM.getActiveElement(this.domNode.ownerDocument), elem)) {
 				this.focusedItem = i;
 				this.viewItems[this.focusedItem]?.showHover?.();
 				break;
@@ -481,8 +481,8 @@ export class ActionBar extends Disposable implements IActionRunner {
 
 	isFocused(index?: number): boolean {
 		return index === undefined
-			? DOM.isAncestor(DOM.getActiveElement(), this.domNode)
-			: DOM.isAncestor(DOM.getActiveElement(), this.actionsList.children[index]);
+			? DOM.isAncestor(DOM.getActiveElement(this.domNode.ownerDocument), this.domNode)
+			: DOM.isAncestor(DOM.getActiveElement(this.domNode.ownerDocument), this.actionsList.children[index]);
 	}
 
 	focus(index?: number): void;

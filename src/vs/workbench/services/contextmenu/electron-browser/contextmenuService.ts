@@ -81,7 +81,7 @@ export class ContextMenuService implements IContextMenuService {
 		this.impl = createContextMenuService(isNativeContextMenu);
 		if (isWindows && !isNativeContextMenu) {
 			this.pageMenu = createContextMenuService(true);
-			this.overlay = new PageMenuOverlay();
+			this.overlay = new PageMenuOverlay(keybindingService, contextKeyService);
 			setNativeOverlayHost(this.overlay);
 			this.overlay.prewarm();
 			this.styledMenu = new HTMLContextMenuService(telemetryService, notificationService, this.overlay, keybindingService, menuService, contextKeyService);

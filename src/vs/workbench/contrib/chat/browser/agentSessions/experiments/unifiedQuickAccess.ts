@@ -5,6 +5,7 @@
 
 import './media/unifiedQuickAccess.css';
 import { $, addDisposableListener, EventType } from '../../../../../../base/browser/dom.js';
+import { getNativeOverlayHost } from '../../../../../../base/browser/nativeOverlayHost.js';
 import { Disposable, DisposableStore, isDisposable } from '../../../../../../base/common/lifecycle.js';
 import { IQuickInputService, IQuickPick, IQuickPickItem } from '../../../../../../platform/quickinput/common/quickInput.js';
 import { IInstantiationService } from '../../../../../../platform/instantiation/common/instantiation.js';
@@ -268,9 +269,12 @@ export class UnifiedQuickAccess extends Disposable {
 		const showDisposable = this._currentDisposables.add(Event.once(this.quickInputService.onShow)(() => {
 			this._currentDisposables.delete(showDisposable);
 
-			// Find the quick input widget container via layout service
+			// The quick input widget may be hosted in the native overlay window.
+			const overlayDocument = getNativeOverlayHost()?.getOverlayContainer()?.ownerDocument;
 			// eslint-disable-next-line eslint-js/no-restricted-syntax
-			const quickInputWidget = this.layoutService.activeContainer.querySelector('.quick-input-widget');
+			const quickInputWidget = overlayDocument?.querySelector('.quick-input-widget')
+				// eslint-disable-next-line eslint-js/no-restricted-syntax
+				?? this.layoutService.activeContainer.querySelector('.quick-input-widget');
 			if (!quickInputWidget) {
 				return;
 			}

@@ -1409,7 +1409,7 @@ export class QuickInputList extends Disposable {
 		const { top, left } = this._container.getBoundingClientRect();
 		if (top !== this._lastHoverListPosition.top || left !== this._lastHoverListPosition.left) {
 			// Removing a focused hover would move focus to the body and could close the picker
-			const hoverHadFocus = !!this._hoverHost && dom.isAncestorOfActiveElement(this._hoverHost);
+			const hoverHadFocus = !!this._hoverHost && dom.isAncestor(dom.getActiveElement(this._hoverHost.ownerDocument), this._hoverHost);
 			this.hoverDelegate.onDidHideHover?.();
 			this._lastHover.dispose();
 			if (hoverHadFocus) {
@@ -1641,7 +1641,7 @@ export class QuickInputList extends Disposable {
 			return;
 		}
 		this._onWillShowItemHover.fire();
-		const activeElement = dom.getActiveElement();
+		const activeElement = dom.getActiveElement(this._container.ownerDocument);
 		this._hoverFocusReturn = dom.isHTMLElement(activeElement) && !(this._hoverHost && dom.isAncestor(activeElement, this._hoverHost)) ? activeElement : undefined;
 		this._lastHover = this.hoverDelegate.showHover({
 			content: element.saneTooltip,

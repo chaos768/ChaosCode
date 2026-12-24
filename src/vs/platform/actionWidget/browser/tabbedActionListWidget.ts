@@ -5,6 +5,8 @@
 
 import * as dom from '../../../base/browser/dom.js';
 import { asCSSUrl } from '../../../base/browser/cssValue.js';
+import { getNativeOverlayHost } from '../../../base/browser/nativeOverlayHost.js';
+import { mainWindow } from '../../../base/browser/window.js';
 import { StandardKeyboardEvent } from '../../../base/browser/keyboardEvent.js';
 import { ActionBar } from '../../../base/browser/ui/actionbar/actionbar.js';
 import { Button } from '../../../base/browser/ui/button/button.js';
@@ -421,6 +423,7 @@ export class TabbedActionListWidget extends Disposable {
 				/** The tabs the bar has no room for, in tab order. */
 				let overflowTabs: readonly ITabDescriptor[] = [];
 				let overflowMenuHost: HTMLElement | undefined;
+				let overflowButtonPointerActive = false;
 				const overflowMenu = renderDisposables.add(new MutableDisposable<DisposableStore>());
 				const closeOverflowMenu = (restoreFocus: boolean) => {
 					if (overflowMenu.value) {
@@ -445,12 +448,6 @@ export class TabbedActionListWidget extends Disposable {
 						overflowButton.setAttribute('aria-expanded', 'true');
 						// A context menu would replace this popup, so the menu is hosted inside it instead.
 						const host = overflowMenuHost = dom.append(tabBar, dom.$('.context-view.tabbed-action-list-overflow-menu'));
-						store.add(toDisposable(() => {
-							host.remove();
-							overflowMenuHost = undefined;
-							overflowButton.classList.remove('checked');
-							overflowButton.setAttribute('aria-expanded', 'false');
-						}));
 						const menu = store.add(new Menu(host, overflowTabs.map(tab => toAction({
 							id: tab.id,
 							label: tab.label ?? tab.id,
@@ -460,19 +457,65 @@ export class TabbedActionListWidget extends Disposable {
 							},
 						})), { ariaLabel: overflowLabel }, defaultMenuStyles));
 						store.add(menu.onDidCancel(() => closeOverflowMenu(true)));
-						store.add(menu.onDidBlur(() => closeOverflowMenu(false)));
+						store.add(menu.onDidBlur(() => {
+							mainWindow.setTimeout(() => {
+								if (overflowMenu.value === store && !overflowButtonPointerActive) {
+									closeOverflowMenu(false);
+								}
+							}, 50);
+						}));
 						// Starts under the button, moved left as far as it takes to stay on the bar.
-						host.style.left = `${Math.max(0, Math.min(overflowButton.offsetLeft, tabBar.clientWidth - host.offsetWidth))}px`;
+						const left = Math.max(0, Math.min(overflowButton.offsetLeft, tabBar.clientWidth - host.offsetWidth));
+						const hostRect = tabBar.getBoundingClientRect();
+						const overlayHost = host.ownerDocument === mainWindow.document ? getNativeOverlayHost() : undefined;
+						const adoption = overlayHost?.isReady ? overlayHost.adopt(host, { mode: 'focus' }) : undefined;
+						if (adoption) {
+							host.style.left = `${hostRect.left + left}px`;
+							host.style.top = `${hostRect.top + tabBar.clientHeight}px`;
+							store.add(dom.addDisposableListener(dom.getWindow(host), dom.EventType.BLUR, () => {
+								// Switching back to the main window closes the menu through its capture-phase pointerdown;
+								// this only covers the window losing focus to another application.
+								mainWindow.setTimeout(() => {
+									if (overflowMenuHost === host && !mainWindow.document.hasFocus()) {
+										closeOverflowMenu(false);
+									}
+								}, 0);
+							}));
+							const onMainPointerDown = (e: PointerEvent) => {
+								const target = e.target as Node | null;
+								if (target && overflowButton.contains(target)) {
+									return;
+								}
+								closeOverflowMenu(false);
+								if (!target || !container.contains(target)) {
+									hide();
+								}
+							};
+							mainWindow.addEventListener(dom.EventType.POINTER_DOWN, onMainPointerDown, true);
+							store.add(toDisposable(() => mainWindow.removeEventListener(dom.EventType.POINTER_DOWN, onMainPointerDown, true)));
+						} else {
+							host.style.left = `${left}px`;
+						}
+						store.add(toDisposable(() => {
+							adoption?.dispose();
+							host.remove();
+							overflowMenuHost = undefined;
+							overflowButton.classList.remove('checked');
+							overflowButton.setAttribute('aria-expanded', 'false');
+						}));
 						menu.focus(focusFirstItem);
 					};
 					// While the menu is open, pressing the button must not blur the menu, or the click reopens it.
 					renderDisposables.add(dom.addDisposableListener(overflowButton, dom.EventType.MOUSE_DOWN, e => {
 						if (overflowMenu.value) {
 							e.preventDefault();
+							overflowButtonPointerActive = true;
+							mainWindow.setTimeout(() => overflowButtonPointerActive = false, 1000);
 						}
 					}));
 					renderDisposables.add(dom.addDisposableListener(overflowButton, dom.EventType.CLICK, e => {
 						dom.EventHelper.stop(e, true);
+						overflowButtonPointerActive = false;
 						if (overflowMenu.value) {
 							closeOverflowMenu(true);
 						} else {
@@ -498,7 +541,9 @@ export class TabbedActionListWidget extends Disposable {
 					fittedWidth = width;
 					// Refitting can hide the button or the menu holding focus, which must not leave the popup.
 					const activeElement = dom.getActiveElement();
-					const overflowHadFocus = activeElement === overflowButton || !!overflowMenuHost?.contains(activeElement);
+					const overflowActiveElement = overflowMenuHost ? dom.getActiveElement(overflowMenuHost.ownerDocument) : null;
+					const overflowHadFocus = activeElement === overflowButton || !!overflowMenuHost?.contains(activeElement)
+						|| (!!overflowMenuHost && !!overflowActiveElement && dom.isAncestor(overflowActiveElement, overflowMenuHost));
 					closeOverflowMenu(false);
 					const elements = radio.optionElements;
 					// A switch keeps the tabs the bar already hid, and may only hide more to make room for
@@ -1064,6 +1109,10 @@ export class TabbedActionListWidget extends Disposable {
 					if (this._swappingTab) {
 						return;
 					}
+				// The overflow menu may be hosted in the native overlay window, which still belongs to this popup.
+				if (getNativeOverlayHost()?.getOverlayContainer()?.querySelector('.tabbed-action-list-overflow-menu')) {
+					return;
+				}
 					const activeElement = dom.getActiveElement();
 					if (activeElement && (dom.isAncestorUsingFlowTo(activeElement, container) || activeElement.closest('.action-widget-hover') || activeElement.closest('.action-list-submenu-panel'))) {
 						return;

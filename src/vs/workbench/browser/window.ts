@@ -97,6 +97,12 @@ export abstract class BaseWindow extends Disposable {
 
 	private onElementFocus(targetWindow: CodeWindow): void {
 
+		// Popups hosted in the native overlay window are focused by their host window;
+		// transferring window focus here would steal it back to the workbench window.
+		if (targetWindow.vscodeWindowId < 0) {
+			return;
+		}
+
 		// Check if focus should transfer: the application currently has focus somewhere, but not in the target window.
 		if (!targetWindow.document.hasFocus() && hasAppFocus()) {
 

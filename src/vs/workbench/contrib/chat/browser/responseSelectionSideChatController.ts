@@ -5,6 +5,7 @@
 
 import * as dom from '../../../../base/browser/dom.js';
 import { status } from '../../../../base/browser/ui/aria/aria.js';
+import { getNativeOverlayHost, INativeOverlayAdoption } from '../../../../base/browser/nativeOverlayHost.js';
 import { Menu } from '../../../../base/browser/ui/menu/menu.js';
 import { Action, Separator } from '../../../../base/common/actions.js';
 import { Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -106,6 +107,7 @@ export class ResponseSelectionSideChatController extends Disposable {
 	private readonly _input: FeedbackInputWidget;
 	private readonly _menuDomNode: HTMLElement;
 	private readonly _menu: Menu;
+	private _menuAdoption: INativeOverlayAdoption | undefined;
 	private readonly _askQuestionAction: Action;
 	private readonly _quoteAction: Action;
 	private readonly _chatInteractivity = this._register(new MutableDisposable());
@@ -238,6 +240,7 @@ export class ResponseSelectionSideChatController extends Disposable {
 		this._register(toDisposable(() => this._paintHighlight(undefined)));
 		this._register(toDisposable(() => {
 			this._generation++;
+			this._releaseMenuAdoption();
 			this._input.domNode.remove();
 			this._menuDomNode.remove();
 		}));
@@ -432,8 +435,10 @@ export class ResponseSelectionSideChatController extends Disposable {
 		if ((variant === 'actionMenu' || !this._askQuestionAction.enabled) && this._visibleSurface !== 'input') {
 			this._input.hide();
 			this._menuDomNode.style.display = '';
+			this._adoptMenu();
 			this._visibleSurface = 'menu';
 		} else {
+			this._releaseMenuAdoption();
 			this._menuDomNode.style.display = 'none';
 			this._input.show();
 			this._input.autoSize();
@@ -452,6 +457,7 @@ export class ResponseSelectionSideChatController extends Disposable {
 			return;
 		}
 		this._options.onAction?.(this._visibleVariant ?? this._getConfiguredVariant(), 'askQuestionOpened');
+		this._releaseMenuAdoption();
 		this._menuDomNode.style.display = 'none';
 		this._input.show();
 		this._input.autoSize();
@@ -515,7 +521,31 @@ export class ResponseSelectionSideChatController extends Disposable {
 	}
 
 	private _hasAffordanceFocus(): boolean {
-		return dom.isAncestorOfActiveElement(this._input.domNode) || dom.isAncestorOfActiveElement(this._menuDomNode);
+		return this._isFocusedWithin(this._input.domNode) || this._isFocusedWithin(this._menuDomNode);
+	}
+
+	private _isFocusedWithin(element: HTMLElement): boolean {
+		const doc = element.ownerDocument;
+		const activeElement = dom.getActiveElement(doc);
+		return !!activeElement && dom.isAncestor(activeElement, element)
+			&& (doc === this._widget.domNode.ownerDocument || doc.hasFocus());
+	}
+
+	private _adoptMenu(): void {
+		if (this._menuAdoption || this._menuDomNode.style.display === 'none') {
+			return;
+		}
+		this._menuAdoption = getNativeOverlayHost()?.adopt(this._menuDomNode, {
+			mode: 'interactive',
+			offsetElement: this._widget.domNode,
+		});
+	}
+
+	private _releaseMenuAdoption(): void {
+		if (this._menuAdoption) {
+			this._menuAdoption.dispose();
+			this._menuAdoption = undefined;
+		}
 	}
 
 	/**
@@ -595,6 +625,9 @@ export class ResponseSelectionSideChatController extends Disposable {
 
 		overlay.style.top = `${clamp(top, minTop, maxTop)}px`;
 		overlay.style.left = `${left}px`;
+		if (surface === 'menu') {
+			this._menuAdoption?.refresh();
+		}
 	}
 
 	/**
@@ -635,6 +668,7 @@ export class ResponseSelectionSideChatController extends Disposable {
 		this._updateAutoScrollHold();
 		this._input.setBusy(false);
 		this._input.hide();
+		this._releaseMenuAdoption();
 		this._menuDomNode.style.display = 'none';
 		this._input.clearInput();
 		this._visibleSurface = undefined;
