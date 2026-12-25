@@ -80,7 +80,7 @@ export class PageMenuWindows {
 			}
 			child.setShape(shape);
 			if (mode === 'passive') {
-				child.setIgnoreMouseEvents(true, { forward: true });
+				child.setIgnoreMouseEvents(true);
 			} else {
 				child.setIgnoreMouseEvents(false);
 			}
@@ -127,7 +127,7 @@ export class PageMenuWindows {
 		const restoreFocus = !parent.isDestroyed() && child.isFocused() && parent.isVisible() && !parent.isMinimized();
 		const hadContent = this.modes.delete(child);
 		if (hadContent) {
-			child.setIgnoreMouseEvents(true, { forward: true });
+			child.setIgnoreMouseEvents(true);
 			if (!child.isDestroyed()) {
 				child.setShape(hiddenShape);
 			}
@@ -164,7 +164,7 @@ export class PageMenuWindows {
 			child.webContents.setZoomFactor(zoomFactor);
 			child.setBounds(parent.getContentBounds());
 			child.setShape(hiddenShape);
-			child.setIgnoreMouseEvents(true, { forward: true });
+			child.setIgnoreMouseEvents(true);
 			child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 			child.showInactive();
 			const syncBounds = () => {
@@ -201,7 +201,15 @@ export class PageMenuWindows {
 					child.destroy();
 				}
 			};
-			owner.once('did-start-loading', destroy);
+			// Only a main frame navigation invalidates the helper window; subframe
+			// loads (webviews, extension pages, iframes) also emit did-start-loading
+			// on the workbench webContents and must not tear the overlay down.
+			const onMainFrameNavigate = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
+				if (event.isMainFrame && !event.isSameDocument) {
+					destroy();
+				}
+			};
+			owner.on('did-start-navigation', onMainFrameNavigate);
 			parent.once('closed', destroy);
 			parent.on('resize', syncBounds);
 			parent.on('move', syncBounds);
@@ -212,7 +220,7 @@ export class PageMenuWindows {
 			child.once('closed', () => {
 				this.children.delete(owner);
 				this.modes.delete(child);
-				owner.removeListener('did-start-loading', destroy);
+				owner.removeListener('did-start-navigation', onMainFrameNavigate);
 				parent.removeListener('closed', destroy);
 				parent.removeListener('resize', syncBounds);
 				parent.removeListener('move', syncBounds);
