@@ -279,6 +279,11 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
 				'**/@devcontainers/cli/**',
 				'**/node-pty/build/Release/*',
 				'**/node-pty/build/Release/conpty/*',
+				// node-pty 1.2 loads its native addons from `prebuilds/<platform>-<arch>`.
+				// `conpty.node` resolves `conpty/conpty.dll` relative to its own directory on disk,
+				// and `spawn-helper` is executed directly, so both must live outside the ASAR.
+				'**/node-pty/prebuilds/*/conpty/*',
+				'**/node-pty/prebuilds/*/spawn-helper',
 				'**/node-pty/lib/worker/conoutSocketWorker.js',
 				'**/node-pty/lib/shared/conout.js',
 				// node-pty spawns `conoutSocketWorker.js` as a Worker from the unpacked
