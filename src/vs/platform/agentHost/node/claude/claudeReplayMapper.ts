@@ -166,9 +166,14 @@ function parseUserMessage(msg: SessionMessage, timestamp: string | undefined): P
 		const results = content.filter((b): b is UserToolResultBlock => b.type === 'tool_result');
 		return results.length > 0 ? { kind: 'user-tool-results', uuid: msg.uuid, results, timestamp } : undefined;
 	}
+	// The prompt itself is always the first text block; the host/SDK append
+	// model-only context blocks (resource references, browser-page status, ...)
+	// after it. Drop those synthetic blocks on replay so a restored session
+	// shows the same user prompt the live view showed.
+	const visibleTextBlocks = textBlocks.filter((block, index) => index === 0 || !isSyntheticUserTextBlock(block.text));
 	// Mixed or text-only: text wins — matches prior behavior where tool_results
 	// in a text-bearing envelope are dropped (they should already have been delivered).
-	return { kind: 'user-text', uuid: msg.uuid, text: textBlocks.map(b => b.text).join('\n'), timestamp };
+	return { kind: 'user-text', uuid: msg.uuid, text: visibleTextBlocks.map(b => b.text).join('\n'), timestamp };
 }
 
 function parseAssistantMessage(msg: SessionMessage, timestamp: string | undefined): ParsedSessionMessage | undefined {
@@ -220,6 +225,31 @@ const ALLOWED_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set([
  * doesn't render them as user turns.
  */
 const CLI_ECHO_MARKER_PATTERN = /^<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat)>/;
+
+/**
+ * Model-only context blocks appended to a user turn's content array after
+ * the real prompt. They are context for the model, not user-authored text:
+ *   - resource-reference reminders built by `claudePromptResolver`
+ *     (`<system-reminder>The user provided the following references: ...`),
+ *   - integrated-browser page status injected as a simple attachment's
+ *     `modelRepresentation`.
+ * Drop them on replay so restored sessions don't render them as part of the
+ * user's message.
+ */
+const SYSTEM_REMINDER_OPEN = '<system-reminder>';
+const SYSTEM_REMINDER_CLOSE = '</system-reminder>';
+const BROWSER_PAGES_STATUS_PREFIXES: readonly string[] = [
+	'The following browser pages are currently shared with you',
+	'No browser pages are currently shared with you.',
+];
+
+function isSyntheticUserTextBlock(text: string): boolean {
+	const trimmed = text.trim();
+	if (trimmed.startsWith(SYSTEM_REMINDER_OPEN) && trimmed.endsWith(SYSTEM_REMINDER_CLOSE)) {
+		return true;
+	}
+	return BROWSER_PAGES_STATUS_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+}
 
 /**
  * Stand-in prompt for a turn whose user message is not present in the

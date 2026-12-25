@@ -144,6 +144,20 @@ export class ClaudePromptQueue extends Disposable {
 		return this._yielded[0] ?? this._toYield[this._toYield.length - 1];
 	}
 
+	/**
+	 * Preview which in-flight entry a `result` consuming the given UUIDs
+	 * would settle, without mutating the queue. Used by the pipeline to bind
+	 * a result to its own turn before routing it, and to ignore results that
+	 * belong to another (e.g. CLI-synthesized) turn.
+	 */
+	findConsumedEntry(consumedUuids: readonly string[]): IPendingSdkMessage | undefined {
+		if (consumedUuids.length === 0) {
+			return undefined;
+		}
+		const consumed = new Set(consumedUuids);
+		return this._yielded.find(entry => consumed.has(entry.sdkUuid));
+	}
+
 	/** Settle acknowledged prompts, falling back to FIFO for older results without UUIDs; complete deferreds only when the turn drains. */
 	settleResult(consumedUuids?: readonly string[]): IPendingSdkMessage | undefined {
 		const consumed = consumedUuids ? new Set(consumedUuids) : undefined;

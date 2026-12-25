@@ -270,6 +270,14 @@ async function createPipelineWithGatedShutdown(disposables: Pick<DisposableStore
 	return { ...harness, query, shutdownStarted, releaseShutdown, cancelledTurn };
 }
 
+/**
+ * Build result messages that echo the given prompt uuid, matching the SDK's
+ * `user_message_uuid` echo contract.
+ */
+function withResultUuid(messages: readonly SDKMessage[], uuid: string | undefined): SDKMessage[] {
+	return messages.map(message => message.type === 'result' && uuid !== undefined ? { ...message, user_message_uuid: uuid } : message);
+}
+
 function makePrompt(uuid: string, text: string = uuid): SDKUserMessage {
 	return {
 		type: 'user',
@@ -386,6 +394,67 @@ suite('ClaudeSdkPipeline', () => {
 				await ended.p;
 			});
 		}
+
+		test('ignores uuid-less and unmatched results until the prompt own result arrives', async () => {
+			const warm = new FakeWarmQuery();
+			const query: Query = new ImmediatelyDoneQuery();
+			const messages = new AsyncIterableSource<SDKMessage>();
+			disposables.add(toDisposable(() => messages.resolve()));
+			const iterator = messages.asyncIterable[Symbol.asyncIterator]();
+			const prompts = new DeferredPromise<AsyncIterator<SDKUserMessage>>();
+			const ended = new DeferredPromise<void>();
+			let reading = new DeferredPromise<void>();
+			sinon.stub(query, 'next').callsFake(async () => {
+				reading.complete();
+				const result = await iterator.next();
+				if (result.done) {
+					ended.complete();
+				}
+				return result;
+			});
+			sinon.stub(warm, 'query').callsFake(prompt => {
+				assert.ok(typeof prompt !== 'string');
+				prompts.complete(prompt[Symbol.asyncIterator]());
+				return query;
+			});
+			const { pipeline } = createPipeline(disposables, warm);
+			const signals: AgentSignal[] = [];
+			disposables.add(pipeline.onDidProduceSignal(signal => signals.push(signal)));
+			const prompt = makePrompt('real');
+			const sent = DeferredPromise.fromPromise(pipeline.send(prompt, 'turn-real'));
+			const promptIterator = await prompts.p;
+			await promptIterator.next();
+
+			reading = new DeferredPromise<void>();
+			messages.emitOne(makeResultSuccess('sess-1'));
+			await reading.p;
+			reading = new DeferredPromise<void>();
+			messages.emitOne({ ...makeResultSuccess('sess-1'), user_message_uuid: makeUuid('unmatched') });
+			await reading.p;
+
+			const afterIgnored = {
+				settled: sent.isSettled,
+				active: pipeline.hasActiveTurn,
+				usageSignals: signals.filter(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatUsage).length,
+				completions: signals.filter(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatTurnComplete).length,
+			};
+
+			reading = new DeferredPromise<void>();
+			messages.emitOne({ ...makeResultSuccess('sess-1'), user_message_uuid: prompt.uuid });
+			await reading.p;
+			assert.deepStrictEqual({
+				afterIgnored,
+				active: pipeline.hasActiveTurn,
+				completions: signals.flatMap(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatTurnComplete ? [signal.action.turnId] : []),
+			}, {
+				afterIgnored: { settled: false, active: true, usageSignals: 0, completions: 0 },
+				active: false,
+				completions: ['turn-real'],
+			});
+			await sent;
+			messages.resolve();
+			await ended.p;
+		});
 	});
 
 	suite('abort', () => {
@@ -527,13 +596,14 @@ suite('ClaudeSdkPipeline', () => {
 			disposables.add(pipeline.onDidProduceSignal(signal => signals.push(signal)));
 			const aborted = assert.rejects(pipeline.abort(), error => error === failure);
 			await shutdownStarted.p;
-			const replacement = pipeline.send(makePrompt('replacement'), 'turn-replacement');
+			const replacementPrompt = makePrompt('replacement');
+			const replacement = pipeline.send(replacementPrompt, 'turn-replacement');
 			const nextPrompt = (async () => (await prompts.p).next())();
 			releaseShutdown.complete();
 			try {
 				const submitted = await Promise.race([nextPrompt, replacement]);
 				assert.ok(submitted && !submitted.done);
-				messages.emitMany(makeTextResponseMessages('sess-1', 'replacement response'));
+				messages.emitMany(withResultUuid(makeTextResponseMessages('sess-1', 'replacement response'), replacementPrompt.uuid));
 				await replacement;
 				assert.deepStrictEqual({
 					prompt: submitted.value.message.content,
@@ -597,9 +667,10 @@ suite('ClaudeSdkPipeline', () => {
 					return { done: true, value: undefined };
 				});
 				const { pipeline } = createPipeline(disposables, warm);
-				const seed = pipeline.send(makePrompt('seed'), 'turn-seed');
+				const seedPrompt = makePrompt('seed');
+				const seed = pipeline.send(seedPrompt, 'turn-seed');
 				await (await prompts.p).next();
-				messages.emitOne(makeResultSuccess('sess-1'));
+				messages.emitOne({ ...makeResultSuccess('sess-1'), user_message_uuid: seedPrompt.uuid });
 				await seed;
 
 				const enteredRebuild = new DeferredPromise<void>();
@@ -800,9 +871,10 @@ suite('ClaudeSdkPipeline', () => {
 				return { warm, messages, prompts, reading, ended };
 			});
 			const { pipeline } = createPipeline(disposables, oldRuntime.warm);
-			const first = pipeline.send(makePrompt('first'), 'turn-first');
+			const firstPromptValue = makePrompt('first');
+			const first = pipeline.send(firstPromptValue, 'turn-first');
 			const firstPrompt = await (await oldRuntime.prompts.p).next();
-			oldRuntime.messages.emitOne(makeResultSuccess('sess-1'));
+			oldRuntime.messages.emitOne({ ...makeResultSuccess('sess-1'), user_message_uuid: firstPromptValue.uuid });
 			await first;
 
 			const signals: AgentSignal[] = [];
@@ -816,7 +888,7 @@ suite('ClaudeSdkPipeline', () => {
 			await replacementRuntime.reading.p;
 			const beforeReplacementResult = { settled: replacement.isSettled, signals: signals.slice() };
 
-			replacementRuntime.messages.emitMany(makeTextResponseMessages('sess-1', 'replacement response'));
+			replacementRuntime.messages.emitMany(withResultUuid(makeTextResponseMessages('sess-1', 'replacement response'), replacementPrompt.value?.uuid));
 			await replacement.p;
 			replacementRuntime.messages.resolve();
 			await replacementRuntime.ended.p;

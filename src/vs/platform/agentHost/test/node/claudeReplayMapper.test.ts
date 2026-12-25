@@ -373,6 +373,44 @@ suite('claudeReplayMapper', () => {
 		assert.strictEqual(turns[1].message.text, 'how about now');
 	});
 
+	test('strips host-injected reference and browser-page context blocks from replayed user prompts', () => {
+		const messages: SessionMessage[] = [
+			{
+				type: 'user', uuid: 'u1', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				message: { role: 'user', content: [
+					{ type: 'text', text: 'review this file' },
+					{ type: 'text', text: '<system-reminder>\nThe user provided the following references:\n- d:/work/app.py\n\nIMPORTANT: this context may or may not be relevant to your tasks.\n</system-reminder>' },
+					{ type: 'text', text: 'The following browser pages are currently shared with you and can be interacted with using the browser tools:\n- [id] page' },
+				] },
+			},
+			makeAssistantText('a1', 'done'),
+			{
+				type: 'user', uuid: 'u2', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				message: { role: 'user', content: [
+					{ type: 'text', text: 'continue' },
+					{ type: 'text', text: 'No browser pages are currently shared with you.\n\n4 pages are open but not shared.' },
+				] },
+			},
+			makeAssistantText('a2', 'ok'),
+			{
+				type: 'user', uuid: 'u3', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				message: { role: 'user', content: [
+					{ type: 'text', text: '<system-reminder>typed by the user</system-reminder>' },
+					{ type: 'text', text: 'second genuine paragraph' },
+				] },
+			},
+			makeAssistantText('a3', 'ok'),
+		];
+
+		const turns = mapSessionMessagesToTurns(messages, session, logService);
+
+		assert.deepStrictEqual(turns.map(turn => turn.message.text), [
+			'review this file',
+			'continue',
+			'<system-reminder>typed by the user</system-reminder>\nsecond genuine paragraph',
+		]);
+	});
+
 	test('Fixture 10: prompt-less subagent transcript (inner messages) maps to one turn', () => {
 		// A subagent transcript from `getSubagentMessages` carries a
 		// `parent_tool_use_id` on every envelope and has NO synthetic spawning

@@ -495,6 +495,9 @@ class RoundTripWarmQuery implements WarmQuery {
 class RoundTripQuery implements AsyncGenerator<SDKMessage, void> {
 	private _index = 0;
 	private readonly _drainer: Promise<void>;
+	private readonly _pendingPromptUuids: string[] = [];
+	private readonly _drainedPromptWaiters: Array<() => void> = [];
+	private _drainerFinished = false;
 
 	constructor(prompt: AsyncIterable<SDKUserMessage>, private readonly _sdk: ProxyRoundTripSdkService) {
 		// Drain the prompt iterable in the background so the agent's
@@ -506,8 +509,16 @@ class RoundTripQuery implements AsyncGenerator<SDKMessage, void> {
 				if (r.done) {
 					return;
 				}
+				const uuid = typeof r.value.uuid === 'string' ? r.value.uuid : undefined;
+				if (uuid !== undefined) {
+					this._pendingPromptUuids.push(uuid);
+				}
+				this._wakeDrainedPromptWaiters();
 			}
-		})();
+		})().finally(() => {
+			this._drainerFinished = true;
+			this._wakeDrainedPromptWaiters();
+		});
 	}
 
 	[Symbol.asyncIterator](): AsyncGenerator<SDKMessage, void> {
@@ -539,10 +550,42 @@ class RoundTripQuery implements AsyncGenerator<SDKMessage, void> {
 				this._sdk.elicitationResults.push(result);
 				continue;
 			}
-			return { done: false, value: item };
+			const value = await this._withResultUuidEcho(item);
+			return { done: false, value };
 		}
 		await this._drainer;
 		return { done: true, value: undefined };
+	}
+
+	/** Echo the uuid of the prompt a `result` answers, like the real SDK. */
+	private async _withResultUuidEcho(value: SDKMessage): Promise<SDKMessage> {
+		if (value.type !== 'result') {
+			return value;
+		}
+		if (value.user_message_uuid !== undefined || value.user_message_uuids !== undefined) {
+			return value;
+		}
+		if (this._pendingPromptUuids.length === 0) {
+			await this._waitForDrainedPrompt();
+		}
+		const uuid = this._pendingPromptUuids.shift();
+		if (uuid === undefined) {
+			return value;
+		}
+		return { ...value, user_message_uuid: uuid, user_message_uuids: [uuid] };
+	}
+
+	private _waitForDrainedPrompt(): Promise<void> {
+		if (this._drainerFinished) {
+			return Promise.resolve();
+		}
+		return new Promise<void>(resolve => this._drainedPromptWaiters.push(resolve));
+	}
+
+	private _wakeDrainedPromptWaiters(): void {
+		for (const wake of this._drainedPromptWaiters.splice(0)) {
+			wake();
+		}
 	}
 
 	async return(): Promise<IteratorResult<SDKMessage, void>> {

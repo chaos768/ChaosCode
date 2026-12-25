@@ -874,6 +874,10 @@ class FakeQuery implements AsyncGenerator<SDKMessage, void> {
 	mcpServerStatusCallCount = 0;
 
 	private _yieldIndex = 0;
+	/** Client uuids of drained prompts still waiting for an echoed `result`. */
+	private readonly _pendingPromptUuids: string[] = [];
+	private readonly _drainedPromptWaiters: Array<() => void> = [];
+	private _drainerFinished = false;
 
 	constructor(prompt: AsyncIterable<SDKUserMessage>, private readonly _sdk: FakeClaudeAgentSdkService) {
 		this.capturedPrompt = prompt;
@@ -889,8 +893,16 @@ class FakeQuery implements AsyncGenerator<SDKMessage, void> {
 					return;
 				}
 				this.drainedPrompts.push(r.value);
+				const uuid = typeof r.value.uuid === 'string' ? r.value.uuid : undefined;
+				if (uuid !== undefined) {
+					this._pendingPromptUuids.push(uuid);
+				}
+				this._wakeDrainedPromptWaiters();
 			}
-		})();
+		})().finally(() => {
+			this._drainerFinished = true;
+			this._wakeDrainedPromptWaiters();
+		});
 	}
 
 	[Symbol.asyncIterator](): AsyncGenerator<SDKMessage, void> {
@@ -904,8 +916,49 @@ class FakeQuery implements AsyncGenerator<SDKMessage, void> {
 		if (this._yieldIndex >= this._sdk.nextQueryMessages.length) {
 			return { done: true, value: undefined };
 		}
-		const value = this._sdk.nextQueryMessages[this._yieldIndex++];
+		const value = await this._withResultUuidEcho(this._sdk.nextQueryMessages[this._yieldIndex++]);
 		return { done: false, value };
+	}
+
+	/**
+	 * Echo the uuid of the prompt a `result` answers, like the real SDK
+	 * (tests stage results without uuids via the shared helpers).
+	 */
+	private async _withResultUuidEcho(value: SDKMessage): Promise<SDKMessage> {
+		if (value.type !== 'result') {
+			return value;
+		}
+		if (value.user_message_uuid !== undefined || value.user_message_uuids !== undefined) {
+			const explicit = value.user_message_uuids ?? (value.user_message_uuid ? [value.user_message_uuid] : []);
+			for (const uuid of explicit) {
+				const index = this._pendingPromptUuids.indexOf(uuid);
+				if (index >= 0) {
+					this._pendingPromptUuids.splice(index, 1);
+				}
+			}
+			return value;
+		}
+		if (this._pendingPromptUuids.length === 0) {
+			await this._waitForDrainedPrompt();
+		}
+		const uuid = this._pendingPromptUuids.shift();
+		if (uuid === undefined) {
+			return value;
+		}
+		return { ...value, user_message_uuid: uuid, user_message_uuids: [uuid] };
+	}
+
+	private _waitForDrainedPrompt(): Promise<void> {
+		if (this._drainerFinished) {
+			return Promise.resolve();
+		}
+		return new Promise<void>(resolve => this._drainedPromptWaiters.push(resolve));
+	}
+
+	private _wakeDrainedPromptWaiters(): void {
+		for (const wake of this._drainedPromptWaiters.splice(0)) {
+			wake();
+		}
 	}
 
 	async return(_value: void): Promise<IteratorResult<SDKMessage, void>> {

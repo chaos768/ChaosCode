@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { AgentInfo, McpServerStatus, PermissionMode, Query, SDKUserMessage, SlashCommand, WarmQuery } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentInfo, McpServerStatus, PermissionMode, Query, SDKResultMessage, SDKUserMessage, SlashCommand, WarmQuery } from '@anthropic-ai/claude-agent-sdk';
 import { CancellationError, isCancellationError } from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, IReference, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -32,6 +32,20 @@ export interface IRematerializer {
 
 interface IInterruptFailure {
 	readonly error: unknown;
+}
+
+/**
+ * Read the pending-prompt UUIDs a `result` acknowledges. The SDK echoes the
+ * client-minted `uuid` of the user message(s) the turn consumed; uuid-less
+ * results belong to turns the CLI synthesized itself (e.g. a queued
+ * task-notification replayed on resume) or to session-scoped failures and
+ * must not be attributed to an unrelated in-flight prompt.
+ */
+function readResultConsumedUuids(message: SDKResultMessage): readonly string[] {
+	if (message.user_message_uuids && message.user_message_uuids.length > 0) {
+		return message.user_message_uuids;
+	}
+	return message.user_message_uuid ? [message.user_message_uuid] : [];
 }
 
 /**
@@ -759,22 +773,32 @@ export class ClaudeSdkPipeline extends Disposable {
 						this._isResumed = true;
 					}
 				}
-				const parent = this._queue.peekParent();
-				const turnId = parent?.turnId;
-				const clientContext = parent?.clientContext;
-				const turnDuration = parent?.stopWatch.elapsed();
-				try {
-					await this._router.handle(message, turnId, {
-						turnDuration,
-						mode: this._currentPermissionMode,
-						clientContext,
-						signal,
-					});
-				} catch (handlerErr) {
-					this._logService.warn(`[ClaudeSdkPipeline:${this.sessionId}] router threw, skipping: ${handlerErr}`);
-				}
-				if (message.type === 'result' && !signal.aborted && !this._needsRebind && this._query === query) {
-					const consumedUuids = message.user_message_uuids ?? (message.user_message_uuid ? [message.user_message_uuid] : undefined);
+				if (message.type === 'result') {
+					// Bind a result to the pending prompt(s) named by its echoed
+					// `user_message_uuid(s)`. Ignore uuid-less / unmatched results: the
+					// CLI emits those for turns it synthesized itself (e.g. a queued
+					// task-notification replayed at resume), and settling the head
+					// entry FIFO-style would complete the real user turn before its
+					// response arrives, dropping every subsequent signal for it.
+					const consumedUuids = readResultConsumedUuids(message);
+					const matched = this._queue.findConsumedEntry(consumedUuids);
+					if (!matched) {
+						this._logService.warn(`[Claude:${this.sessionId}] ignoring result without a matching pending prompt sdkUuids=${consumedUuids.join(',') || '<none>'} subtype=${message.subtype} is_error=${message.is_error}${message.resume_reason ? ` resume_reason=${message.resume_reason}` : ''}${message.result_index !== undefined ? ` result_index=${message.result_index}` : ''}${message.queued_turn_count !== undefined ? ` queued_turn_count=${message.queued_turn_count}` : ''}`);
+						continue;
+					}
+					try {
+						await this._router.handle(message, matched.turnId, {
+							turnDuration: matched.stopWatch.elapsed(),
+							mode: this._currentPermissionMode,
+							clientContext: matched.clientContext,
+							signal,
+						});
+					} catch (handlerErr) {
+						this._logService.warn(`[ClaudeSdkPipeline:${this.sessionId}] router threw, skipping: ${handlerErr}`);
+					}
+					if (signal.aborted || this._needsRebind || this._query !== query) {
+						continue;
+					}
 					const completed = this._queue.settleResult(consumedUuids);
 					this._logService.info(`[Claude:${this.sessionId}] result for sdkUuid=${completed?.sdkUuid}`);
 					// Final result: queue fully drained → protocol turn done.
@@ -791,6 +815,21 @@ export class ClaudeSdkPipeline extends Disposable {
 							},
 						});
 					}
+					continue;
+				}
+				const parent = this._queue.peekParent();
+				const turnId = parent?.turnId;
+				const clientContext = parent?.clientContext;
+				const turnDuration = parent?.stopWatch.elapsed();
+				try {
+					await this._router.handle(message, turnId, {
+						turnDuration,
+						mode: this._currentPermissionMode,
+						clientContext,
+						signal,
+					});
+				} catch (handlerErr) {
+					this._logService.warn(`[ClaudeSdkPipeline:${this.sessionId}] router threw, skipping: ${handlerErr}`);
 				}
 			}
 			if (signal.aborted) {
