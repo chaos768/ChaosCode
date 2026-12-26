@@ -1332,28 +1332,37 @@ export function mapTurnCompleted(
 	params: TurnCompletedNotification,
 	fallbackDuration?: number,
 	retainedOutputResources?: ReadonlyMap<string, string>,
+	options?: { readonly preserveActiveTurnState?: boolean },
 ): (SessionAction | ChatAction)[] {
-	state.currentTurnId = undefined;
-	state.itemToPartId.clear();
-	state.itemToReasoningPartId.clear();
-	// When a full turn item page is available (for example during replay), use
-	// it to reconcile tracked tools before handling genuinely unresolved calls.
-	// Live notifications normally use `itemsView: 'notLoaded'` and empty items.
+	// A stale completion for an earlier turn must not clear the item mappings
+	// of the turn currently streaming; otherwise its remaining deltas are dropped.
+	const preserveActiveTurnState = options?.preserveActiveTurnState === true;
 	const recoveredToolCallActions: (SessionAction | ChatAction)[] = [];
-	for (const item of params.turn.items) {
-		if (shouldRecoverCommandCompletion(state, item)) {
-			recoveredToolCallActions.push(...mapItemCompleted(state, {
-				threadId: params.threadId,
-				turnId: params.turn.id,
-				item,
-				completedAtMs: typeof params.turn.completedAt === 'number' ? params.turn.completedAt * 1000 : 0,
-			}, retainedOutputResources?.get(item.id)));
+	let preflightFlush: (SessionAction | ChatAction)[] = [];
+	let orphanedToolCallActions: (SessionAction | ChatAction)[] = [];
+	let deferredResponseActions: (SessionAction | ChatAction)[] = [];
+	if (!preserveActiveTurnState) {
+		state.currentTurnId = undefined;
+		state.itemToPartId.clear();
+		state.itemToReasoningPartId.clear();
+		// When a full turn item page is available (for example during replay), use
+		// it to reconcile tracked tools before handling genuinely unresolved calls.
+		// Live notifications normally use `itemsView: 'notLoaded'` and empty items.
+		for (const item of params.turn.items) {
+			if (shouldRecoverCommandCompletion(state, item)) {
+				recoveredToolCallActions.push(...mapItemCompleted(state, {
+					threadId: params.threadId,
+					turnId: params.turn.id,
+					item,
+					completedAtMs: typeof params.turn.completedAt === 'number' ? params.turn.completedAt * 1000 : 0,
+				}, retainedOutputResources?.get(item.id)));
+			}
 		}
+		// Finalize any command whose completion was deferred to coalesce a possible
+		// sandbox pre-flight (see ICodexSessionMapState.pendingPreflight) — it was
+		// never reused, so it is a genuine output-less command and must complete.
+		preflightFlush = flushPendingPreflight(state);
 	}
-	// Finalize any command whose completion was deferred to coalesce a possible
-	// sandbox pre-flight (see ICodexSessionMapState.pendingPreflight) — it was
-	// never reused, so it is a genuine output-less command and must complete.
-	const preflightFlush = flushPendingPreflight(state);
 	const turnId = params.turn.id;
 	const status = params.turn.status;
 	const duration = typeof params.turn.durationMs === 'number' && Number.isFinite(params.turn.durationMs) && params.turn.durationMs >= 0
@@ -1363,8 +1372,10 @@ export function mapTurnCompleted(
 			: typeof fallbackDuration === 'number' && Number.isFinite(fallbackDuration)
 				? Math.max(0, fallbackDuration)
 				: 0;
-	const orphanedToolCallActions = completeOrphanedToolCalls(state, status === 'interrupted' ? 'Turn interrupted before the tool completed' : 'Turn completed before the tool reported completion');
-	const deferredResponseActions = flushDeferredResponseActions(state);
+	if (!preserveActiveTurnState) {
+		orphanedToolCallActions = completeOrphanedToolCalls(state, status === 'interrupted' ? 'Turn interrupted before the tool completed' : 'Turn completed before the tool reported completion');
+		deferredResponseActions = flushDeferredResponseActions(state);
+	}
 	if (status === 'failed' && params.turn.error) {
 		return [
 			...recoveredToolCallActions,

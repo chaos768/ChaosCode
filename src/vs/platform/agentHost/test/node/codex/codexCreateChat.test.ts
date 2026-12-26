@@ -60,6 +60,7 @@ import { IAgentHostGitHubEndpointService } from '../../../node/agentHostGitHubEn
 import { IAgentHostProxyResolver } from '../../../node/agentHostProxyResolver.js';
 import { IAgentSdkDownloader } from '../../../node/agentSdkDownloader.js';
 import { CodexAgent, toCodexModelSelectionId } from '../../../node/codex/codexAgent.js';
+import { mapAgentMessageDelta } from '../../../node/codex/codexMapAppServerEvents.js';
 import { CodexAppServerClient, type ICodexAppServerTransport } from '../../../node/codex/codexAppServerClient.js';
 import { CodexTurnDiffTracker } from '../../../node/codex/codexTurnDiffTracker.js';
 import { ICodexProxyService } from '../../../node/codex/codexProxyService.js';
@@ -4492,6 +4493,116 @@ suite('CodexAgent chat backing durability', () => {
 			{ type: ActionType.ChatTurnCancelled, turnId: 'turn-1' },
 			{ type: ActionType.ChatTurnComplete, turnId: 'turn-2' },
 		]);
+	});
+
+	test('a stale interrupted turn completion preserves in-flight replacement response deltas', async () => {
+		const agent = await createAgent(disposables, { sdkResolvableWithoutDownload: true, sessionStore: createTestSessionStore() });
+		const peer = disposables.add(createTestPeer());
+		connect(agent, peer);
+		const connection = agent['_connection'];
+		assert.ok(connection.kind === 'ready');
+		peer.disposables.add(connection.client.onNotification('turn/started', params => agent['_dispatchByThread'](params.threadId, session => agent['_handleTurnStartedNotification'](session, params))));
+		peer.disposables.add(connection.client.onNotification('turn/completed', params => agent['_dispatchTurnCompleted'](params)));
+		peer.disposables.add(connection.client.onNotification('item/started', params => agent['_dispatchByThread'](params.threadId, session => agent['_handleItemStarted'](session, params))));
+		peer.disposables.add(connection.client.onNotification('item/agentMessage/delta', params => agent['_dispatchByThread'](params.threadId, session => mapAgentMessageDelta(session.mapState, agent['_withHostTurnId'](session, params)))));
+		const session = AgentSession.uri('codex', 'cancel-replace-delta-session');
+		const chat = URI.parse(buildDefaultChatUri(session));
+		const folder = URI.file('/repo/cancel-replace-delta');
+		const threadId = 'cancel-replace-delta-thread';
+		const deltas: string[] = [];
+		const completed = new DeferredPromise<void>();
+		disposables.add(agent.onDidChatProgress(signal => {
+			if (signal.kind !== 'action') {
+				return;
+			}
+			if (signal.action.type === ActionType.ChatDelta) {
+				deltas.push(signal.action.content);
+			}
+			if (signal.action.type === ActionType.ChatTurnComplete && signal.action.turnId === 'turn-2') {
+				completed.complete();
+			}
+		}));
+
+		await materializeSession(agent, peer, session, chat, folder, threadId);
+		const appTurn = { id: 'app-turn-1', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: 1, completedAt: null, durationMs: null };
+		peer.push({ method: 'turn/started', params: { threadId, turn: appTurn } });
+		const interruptRequest = readNextRequest(peer.outbound);
+		const aborting = agent.chats.abort(chat, session);
+		const interrupt = await interruptRequest;
+		assert.strictEqual(interrupt.method, 'turn/interrupt');
+		peer.push({ id: interrupt.id, result: {} });
+		await aborting;
+
+		const sending = agent.chats.sendMessage(chat, 'replacement', [folder], undefined, 'turn-2', undefined, undefined, session);
+		const replacement = await readNextRequest(peer.outbound);
+		assert.strictEqual(replacement.method, 'turn/start');
+		const replacementTurn = { ...appTurn, id: 'app-turn-2' };
+		peer.push({ method: 'turn/started', params: { threadId, turn: replacementTurn } });
+		peer.push({ method: 'item/started', params: { threadId, turnId: 'app-turn-2', startedAtMs: 0, item: { type: 'agentMessage', id: 'msg-1', text: '', phase: null, memoryCitation: null, delivery: null, questions: null, moderation: null } } });
+		peer.push({ method: 'item/agentMessage/delta', params: { threadId, turnId: 'app-turn-2', itemId: 'msg-1', delta: 'replacement reply' } });
+		// The previous, interrupted turn completes after the replacement turn has begun.
+		peer.push({ method: 'turn/completed', params: { threadId, turn: { ...appTurn, status: 'interrupted', completedAt: 2, durationMs: 1000 } } });
+		peer.push({ method: 'item/agentMessage/delta', params: { threadId, turnId: 'app-turn-2', itemId: 'msg-1', delta: ' after stale completion' } });
+		peer.push({ id: replacement.id, result: {} });
+		await sending;
+		peer.push({ method: 'turn/completed', params: { threadId, turn: { ...replacementTurn, status: 'completed', completedAt: 3, durationMs: 1000 } } });
+		await completed.p;
+
+		assert.deepStrictEqual(deltas, ['replacement reply', ' after stale completion']);
+	});
+
+	test('a replayed turn/started does not reset the active replacement turn', async () => {
+		const agent = await createAgent(disposables, { sdkResolvableWithoutDownload: true, sessionStore: createTestSessionStore() });
+		const peer = disposables.add(createTestPeer());
+		connect(agent, peer);
+		const connection = agent['_connection'];
+		assert.ok(connection.kind === 'ready');
+		peer.disposables.add(connection.client.onNotification('turn/started', params => agent['_dispatchByThread'](params.threadId, session => agent['_handleTurnStartedNotification'](session, params))));
+		peer.disposables.add(connection.client.onNotification('turn/completed', params => agent['_dispatchTurnCompleted'](params)));
+		peer.disposables.add(connection.client.onNotification('item/started', params => agent['_dispatchByThread'](params.threadId, session => agent['_handleItemStarted'](session, params))));
+		peer.disposables.add(connection.client.onNotification('item/agentMessage/delta', params => agent['_dispatchByThread'](params.threadId, session => mapAgentMessageDelta(session.mapState, agent['_withHostTurnId'](session, params)))));
+		const session = AgentSession.uri('codex', 'cancel-replace-replay-session');
+		const chat = URI.parse(buildDefaultChatUri(session));
+		const folder = URI.file('/repo/cancel-replace-replay');
+		const threadId = 'cancel-replace-replay-thread';
+		const deltas: string[] = [];
+		const completed = new DeferredPromise<void>();
+		disposables.add(agent.onDidChatProgress(signal => {
+			if (signal.kind === 'action' && signal.action.type === ActionType.ChatDelta) {
+				deltas.push(signal.action.content);
+			}
+			if (signal.kind === 'action' && signal.action.type === ActionType.ChatTurnComplete && signal.action.turnId === 'turn-2') {
+				completed.complete();
+			}
+		}));
+
+		await materializeSession(agent, peer, session, chat, folder, threadId);
+		const entry = agent['_sessions'].get(AgentSession.id(session))!;
+		const appTurn = { id: 'app-turn-1', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: 1, completedAt: null, durationMs: null };
+		peer.push({ method: 'turn/started', params: { threadId, turn: appTurn } });
+		const interruptRequest = readNextRequest(peer.outbound);
+		const aborting = agent.chats.abort(chat, session);
+		const interrupt = await interruptRequest;
+		peer.push({ id: interrupt.id, result: {} });
+		await aborting;
+
+		const sending = agent.chats.sendMessage(chat, 'replacement', [folder], undefined, 'turn-2', undefined, undefined, session);
+		const replacement = await readNextRequest(peer.outbound);
+		assert.strictEqual(replacement.method, 'turn/start');
+		const replacementTurn = { ...appTurn, id: 'app-turn-2' };
+		peer.push({ method: 'turn/started', params: { threadId, turn: replacementTurn } });
+		peer.push({ method: 'item/started', params: { threadId, turnId: 'app-turn-2', startedAtMs: 0, item: { type: 'agentMessage', id: 'msg-1', text: '', phase: null, memoryCitation: null, delivery: null, questions: null, moderation: null } } });
+		// A replayed notification for the already-finished turn arrives mid-stream.
+		peer.push({ method: 'turn/started', params: { threadId, turn: appTurn } });
+		assert.strictEqual(entry.currentAppTurnId, 'app-turn-2');
+		assert.strictEqual(entry.hostTurnIdByAppTurnId.get('app-turn-1'), 'turn-1');
+		peer.push({ method: 'item/agentMessage/delta', params: { threadId, turnId: 'app-turn-2', itemId: 'msg-1', delta: 'replacement reply' } });
+		peer.push({ id: replacement.id, result: {} });
+		await sending;
+		peer.push({ method: 'turn/completed', params: { threadId, turn: { ...replacementTurn, status: 'completed', completedAt: 3, durationMs: 1000 } } });
+		await completed.p;
+
+		assert.deepStrictEqual(deltas, ['replacement reply']);
 	});
 
 	test('passive archive changes use one-off connections without activating Codex', async () => {

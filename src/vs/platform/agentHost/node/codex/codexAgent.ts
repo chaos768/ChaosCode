@@ -3289,6 +3289,20 @@ export class CodexAgent extends Disposable implements IAgent {
 		return session.hostTurnIdByAppTurnId.get(appTurnId) ?? appTurnId;
 	}
 
+	/** Whether this app-server turn id was already bound to a workbench turn (live or through a steering split). */
+	private _knownHostTurnIdForAppTurn(session: ICodexSession, appTurnId: string): string | undefined {
+		const mapped = session.hostTurnIdByAppTurnId.get(appTurnId);
+		if (mapped !== undefined) {
+			return mapped;
+		}
+		for (const [hostTurnId, codexTurnId] of session.codexTurnIdByHostTurnId) {
+			if (codexTurnId === appTurnId) {
+				return hostTurnId;
+			}
+		}
+		return undefined;
+	}
+
 	private _withHostTurnId<T extends { readonly turnId: string }>(session: ICodexSession, params: T): T {
 		const turnId = this._hostTurnId(session, params.turnId);
 		return turnId === params.turnId ? params : { ...params, turnId };
@@ -3304,7 +3318,13 @@ export class CodexAgent extends Disposable implements IAgent {
 		// The workbench already dispatched the canonical turn start before sendMessage.
 		// Codex's event only establishes app-server turn id correlation for later items.
 		const appTurnId = params.turn.id;
-		session.hostTurnIdByAppTurnId.set(appTurnId, session.currentTurnId ?? this._hostTurnId(session, appTurnId));
+		if (this._knownHostTurnIdForAppTurn(session, appTurnId) !== undefined) {
+			// A replayed or duplicate `turn/started` for an already observed turn must
+			// not hijack `currentTurnId` or reset the active turn's map state.
+			this._logService.trace(`[Codex:${session.threadId}] ignoring duplicate/replayed turn/started appTurnId=${appTurnId} current=${session.currentTurnId ?? '(none)'}`);
+			return [];
+		}
+		session.hostTurnIdByAppTurnId.set(appTurnId, session.currentTurnId ?? appTurnId);
 		session.currentAppTurnId = appTurnId;
 		if (session.pendingTurnPermissions) {
 			session.turnPermissions = { turnId: appTurnId, applied: session.pendingTurnPermissions, updates: new Sequencer() };
@@ -3438,9 +3458,14 @@ export class CodexAgent extends Disposable implements IAgent {
 		// A replacement send can claim the host turn before the interrupted
 		// turn's completion arrives. Preserve the replacement's identity and timer.
 		const isCurrentTurn = session.currentTurnId === hostTurnId;
+		const mapStateOwnsCompletedTurn = session.mapState.currentTurnId === hostTurnId;
+		const isStaleCompletion = !isCurrentTurn && !mapStateOwnsCompletedTurn;
+		if (isStaleCompletion && session.currentTurnId !== undefined) {
+			this._logService.trace(`[Codex:${session.threadId}] ignoring stale turn/completed appTurnId=${appTurnId} hostTurnId=${hostTurnId} current=${session.currentTurnId}`);
+		}
 		const mapped = this._withHostTurn(session, params);
 		const retainedOutputResources = retainRecoveredOutput ? this._retainRecoveredCommandOutputs(session, mapped.turn.items) : undefined;
-		const out = mapTurnCompleted(session.mapState, mapped, isCurrentTurn ? this._clearTurnStopWatch(session) : undefined, retainedOutputResources);
+		const out = mapTurnCompleted(session.mapState, mapped, isCurrentTurn ? this._clearTurnStopWatch(session) : undefined, retainedOutputResources, { preserveActiveTurnState: isStaleCompletion });
 		// Remember which codex (app-server) turn each workbench turn maps to so
 		// truncateChat can translate a host turn id to a thread revert even
 		// after the live correlation below is cleared.
@@ -3459,19 +3484,21 @@ export class CodexAgent extends Disposable implements IAgent {
 			session.turnPermissions = undefined;
 		}
 		session.hostTurnIdByAppTurnId.delete(appTurnId);
-		// Any steering codex accepted but never echoed as a `userMessage` item
-		// is over with the turn; clear its pending bubble. Steering codex has not
-		// answered yet reached it after the turn ended, so its rejection hands it back.
-		this._drainPendingSteering(session, true);
-		// Unwind any still-pending "Approve anyway" guardian cards. codex does not
-		// block on them, so the reducer cancels the card when the turn ends; here
-		// we resolve the parked deferred (`cancel`) so the suspended
-		// {@link _handleGuardianReviewCompleted} frame unwinds instead of leaking
-		// until session dispose. The durable denial notification already emitted
-		// remains in the transcript.
-		if (session.pendingGuardianReviewCards.size > 0) {
-			for (const guardianToolCallId of [...session.pendingGuardianReviewCards]) {
-				session.pendingCommandApprovals.respond(guardianToolCallId, 'cancel');
+		if (!isStaleCompletion) {
+			// Any steering codex accepted but never echoed as a `userMessage` item
+			// is over with the turn; clear its pending bubble. Steering codex has not
+			// answered yet reached it after the turn ended, so its rejection hands it back.
+			this._drainPendingSteering(session, true);
+			// Unwind any still-pending "Approve anyway" guardian cards. codex does not
+			// block on them, so the reducer cancels the card when the turn ends; here
+			// we resolve the parked deferred (`cancel`) so the suspended
+			// {@link _handleGuardianReviewCompleted} frame unwinds instead of leaking
+			// until session dispose. The durable denial notification already emitted
+			// remains in the transcript.
+			if (session.pendingGuardianReviewCards.size > 0) {
+				for (const guardianToolCallId of [...session.pendingGuardianReviewCards]) {
+					session.pendingCommandApprovals.respond(guardianToolCallId, 'cancel');
+				}
 			}
 		}
 		return out;

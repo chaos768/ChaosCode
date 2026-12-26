@@ -144,6 +144,41 @@ suite('codexReplayMapper', () => {
 		});
 	});
 
+	test('strips host-injected browser page context from replayed user text', () => {
+		const shared = 'Ask about the page\n\nThe following browser pages are currently shared with you:\n- https://example.com';
+		const unshared = 'Summarize this\n\nNo browser pages are currently shared with you.\n\n4 pages are open but not shared.\n\nUse the \'open_browser_page\' tool to open a new page or to help the user share an existing page.';
+		const turns = replayThreadToTurns({
+			id: 'thr',
+			turns: [shared, unshared].map((text, index) => ({
+				id: `turn_${index}`,
+				items: [{ type: 'userMessage', id: `u${index}`, content: [{ type: 'text', text, text_elements: [] }] }],
+				itemsView: { type: 'full' } as never,
+				status: 'completed' as never,
+				error: null,
+				startedAt: null, completedAt: null, durationMs: null,
+			})),
+		} as never);
+
+		assert.deepStrictEqual(turns.map(turn => turn.message.text), ['Ask about the page', 'Summarize this']);
+	});
+
+	test('preserves ordinary multi-paragraph user text on replay', () => {
+		const text = 'First paragraph\n\nSecond paragraph mentions No browser pages are currently shared with you. inline\nLater paragraph';
+		const turns = replayThreadToTurns({
+			id: 'thr',
+			turns: [{
+				id: 'turn_a',
+				items: [{ type: 'userMessage', id: 'u1', content: [{ type: 'text', text, text_elements: [] }] }],
+				itemsView: { type: 'full' } as never,
+				status: 'completed' as never,
+				error: null,
+				startedAt: null, completedAt: null, durationMs: null,
+			}],
+		} as never);
+
+		assert.strictEqual(turns[0].message.text, text);
+	});
+
 	test('restored turn carries its original model on the request and response usage', () => {
 		const model: ModelSelection = { id: 'codex-model:openai:gpt-5.6-sol' };
 		const turns = replayThreadToTurns({
