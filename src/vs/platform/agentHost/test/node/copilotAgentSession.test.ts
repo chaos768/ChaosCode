@@ -9677,7 +9677,12 @@ suite('CopilotAgentSession', () => {
 		assert.ok(usage, 'expected a usage action reporting the shrunken context window');
 		assert.deepStrictEqual({ turnId: usage.turnId, usage: usage.usage }, {
 			turnId: 'turn-compact',
-			usage: { inputTokens: 4500, outputTokens: 0, model: undefined },
+			usage: {
+				inputTokens: 4500,
+				outputTokens: 0,
+				model: undefined,
+				_meta: { contextUsage: { currentTokens: 4500, tokenLimit: 128000, messagesLength: 7 } },
+			},
 		});
 		// Usage must precede the turn completion so the reducer accepts it.
 		const usageIndex = actions.findIndex(a => a.type === ActionType.ChatUsage);
@@ -9709,7 +9714,67 @@ suite('CopilotAgentSession', () => {
 		await session.send('/compact', undefined, 'turn-compact');
 
 		const usage = getActions(signals).reverse().find(a => a.type === ActionType.ChatUsage) as ChatUsageAction | undefined;
-		assert.deepStrictEqual(usage?.usage, { inputTokens: 4500, outputTokens: 0, model: 'claude-sonnet-4.6' });
+		assert.deepStrictEqual(usage?.usage, {
+			inputTokens: 4500,
+			outputTokens: 0,
+			model: 'claude-sonnet-4.6',
+			_meta: { contextUsage: { currentTokens: 4500, tokenLimit: 128000, messagesLength: 7 } },
+		});
+	});
+
+	test('session usage info is reported as context occupancy on the turn usage', async () => {
+		const { session, mockSession, signals } = await createAgentSession(disposables);
+		session.resetTurnState('context-usage-turn');
+		mockSession.fire('session.usage_info', {
+			currentTokens: 240,
+			tokenLimit: 1000,
+			messagesLength: 3,
+			conversationTokens: 180,
+			systemTokens: 30,
+			toolDefinitionsTokens: 30,
+		} as SessionEventPayload<'session.usage_info'>['data']);
+		mockSession.fire('assistant.usage', {
+			model: 'gpt-5', inputTokens: 200, outputTokens: 40,
+		} as SessionEventPayload<'assistant.usage'>['data']);
+		const usage = getActions(signals).filter((action): action is ChatUsageAction => action.type === ActionType.ChatUsage).at(-1);
+		assert.deepStrictEqual(usage?.usage._meta?.contextUsage, {
+			currentTokens: 240,
+			tokenLimit: 1000,
+			messagesLength: 3,
+			conversationTokens: 180,
+			systemTokens: 30,
+			toolDefinitionsTokens: 30,
+		});
+	});
+
+	test('session usage info updates context occupancy when it follows the model usage event', async () => {
+		const { session, mockSession, signals } = await createAgentSession(disposables);
+		session.resetTurnState('late-context-usage-turn');
+		mockSession.fire('assistant.usage', {
+			model: 'gpt-5', inputTokens: 200, outputTokens: 40,
+		} as SessionEventPayload<'assistant.usage'>['data']);
+		const chatUsageActions = () => getActions(signals).filter((action): action is ChatUsageAction => action.type === ActionType.ChatUsage);
+		assert.strictEqual(chatUsageActions().at(-1)?.usage._meta?.contextUsage, undefined);
+		mockSession.fire('session.usage_info', {
+			currentTokens: 240, tokenLimit: 1000, messagesLength: 3,
+		} as SessionEventPayload<'session.usage_info'>['data']);
+		const usage = chatUsageActions().at(-1);
+		assert.deepStrictEqual(usage?.usage._meta?.contextUsage, { currentTokens: 240, tokenLimit: 1000, messagesLength: 3 });
+		assert.strictEqual(usage?.usage.inputTokens, 200);
+		assert.strictEqual(usage?.usage.outputTokens, 40);
+	});
+
+	test('session usage info from a subagent does not replace the parent context occupancy', async () => {
+		const { session, mockSession, signals } = await createAgentSession(disposables);
+		session.resetTurnState('subagent-context-usage-turn');
+		mockSession.fire('session.usage_info', {
+			currentTokens: 50, tokenLimit: 400, messagesLength: 1,
+		} as SessionEventPayload<'session.usage_info'>['data'], { agentId: 'subagent-1' });
+		mockSession.fire('assistant.usage', {
+			model: 'gpt-5', inputTokens: 20, outputTokens: 4,
+		} as SessionEventPayload<'assistant.usage'>['data']);
+		const usage = getActions(signals).filter((action): action is ChatUsageAction => action.type === ActionType.ChatUsage).at(-1);
+		assert.strictEqual(usage?.usage._meta?.contextUsage, undefined);
 	});
 
 	test('observed request usage preserves missing counters and counts compaction once', async () => {
@@ -10316,6 +10381,7 @@ suite('CopilotAgentSession', () => {
 				model: undefined,
 				_meta: {
 					copilotUsage: { totalNanoAiu: 250_000_000, sessionTotalNanoAiu: 250_000_000 },
+					contextUsage: { currentTokens: 4500, tokenLimit: 128000, messagesLength: 7 },
 					turnTokenTotals: [{ model: 'claude-sonnet-4.6', inputTokens: 9000, cachedTokens: 0, outputTokens: 400 }],
 					directTurnTokenTotals: [{ model: 'claude-sonnet-4.6', inputTokens: 9000, cachedTokens: 0, outputTokens: 400 }],
 					directCopilotUsage: { totalNanoAiu: 250_000_000 },

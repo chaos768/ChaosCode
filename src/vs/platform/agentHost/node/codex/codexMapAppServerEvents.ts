@@ -36,6 +36,7 @@ import type {
 	ReasoningSummaryPartAddedNotification,
 	ReasoningSummaryTextDeltaNotification,
 	ReasoningTextDeltaNotification,
+	ThreadTokenUsage,
 	ThreadTokenUsageUpdatedNotification,
 	TurnCompletedNotification,
 	TurnError,
@@ -527,6 +528,7 @@ export function clearReasoningForItem(state: ICodexSessionMapState, itemId: stri
 export function mapTokenUsageUpdated(state: ICodexSessionMapState, params: ThreadTokenUsageUpdatedNotification, modelId?: string): (SessionAction | ChatAction)[] {
 	const last = params.tokenUsage.last;
 	const turnTotal = getTurnTokenUsage(state, params);
+	const contextUsage = readCodexContextUsage(params.tokenUsage);
 	return [{
 		type: ActionType.ChatUsage,
 		turnId: params.turnId,
@@ -538,6 +540,7 @@ export function mapTokenUsageUpdated(state: ICodexSessionMapState, params: Threa
 			_meta: {
 				reasoningOutputTokens: last.reasoningOutputTokens,
 				modelContextWindow: params.tokenUsage.modelContextWindow,
+				...(contextUsage ? { contextUsage } : {}),
 				...(modelId ? {
 					turnTokenTotals: [{ model: modelId, ...turnTotal }],
 					directTurnTokenTotals: [{ model: modelId, ...turnTotal }],
@@ -545,6 +548,17 @@ export function mapTokenUsageUpdated(state: ICodexSessionMapState, params: Threa
 			},
 		},
 	}];
+}
+
+function readCodexContextUsage(tokenUsage: ThreadTokenUsage): { readonly currentTokens: number; readonly tokenLimit: number } | undefined {
+	const { last, modelContextWindow } = tokenUsage;
+	if (typeof modelContextWindow !== 'number' || !Number.isSafeInteger(modelContextWindow) || modelContextWindow <= 0) {
+		return undefined;
+	}
+	if (typeof last.totalTokens !== 'number' || !Number.isSafeInteger(last.totalTokens) || last.totalTokens < 0) {
+		return undefined;
+	}
+	return { currentTokens: last.totalTokens, tokenLimit: modelContextWindow };
 }
 
 /**

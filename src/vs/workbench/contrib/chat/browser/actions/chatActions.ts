@@ -68,7 +68,7 @@ import { ILanguageModelChatSelector, ILanguageModelsService } from '../../common
 import { CopilotUsageExtensionFeatureId } from '../../common/languageModelStats.js';
 import { ILanguageModelToolsConfirmationService } from '../../common/tools/languageModelToolsConfirmationService.js';
 import { ILanguageModelToolsService, IToolData, IToolSet, isToolSet, ToolAndToolSetEnablementMap } from '../../common/tools/languageModelToolsService.js';
-import { ChatViewId, IChatWidget, IChatWidgetService, isIChatViewViewContext } from '../chat.js';
+import { ChatViewId, ChatViewPaneTarget, IChatWidget, IChatWidgetService, isIChatViewViewContext } from '../chat.js';
 import { IChatEditorOptions } from '../widgetHosts/editor/chatEditor.js';
 import { ChatEditorInput, showClearEditingSessionConfirmation } from '../widgetHosts/editor/chatEditorInput.js';
 import { convertBufferToScreenshotVariable } from '../attachments/chatScreenshotContext.js';
@@ -1462,7 +1462,12 @@ export function registerChatActions() {
 
 			const transcriptAttachment = createDelegationTranscriptAttachment(transcript, sourceName);
 			const newSessionResource = getNewChatSessionResource(sessionType);
-			const newWidget = await widgetService.openSession(newSessionResource, AUX_WINDOW_GROUP, {
+			// Prefer the Chat view pane at the side; fall back to a compact auxiliary
+			// window only when no Chat view is available to host the session.
+			const newWidget = await widgetService.openSession(newSessionResource, ChatViewPaneTarget, {
+				pinned: true,
+				sessionTypeSelectionReason: 'currentSession',
+			}) ?? await widgetService.openSession(newSessionResource, AUX_WINDOW_GROUP, {
 				pinned: true,
 				sessionTypeSelectionReason: 'currentSession',
 				auxiliary: {

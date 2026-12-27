@@ -265,11 +265,29 @@ suite('codexMapAppServerEvents', () => {
 				_meta: {
 					reasoningOutputTokens: 2,
 					modelContextWindow: 200000,
+					contextUsage: { currentTokens: 16, tokenLimit: 200000 },
 					turnTokenTotals: [{ model: 'codex-model:openai:gpt-5.6-sol', inputTokens: 10, cachedTokens: 4, outputTokens: 6 }],
 					directTurnTokenTotals: [{ model: 'codex-model:openai:gpt-5.6-sol', inputTokens: 10, cachedTokens: 4, outputTokens: 6 }],
 				},
 			},
 		}]);
+	});
+
+	test('thread/tokenUsage/updated omits context usage when the model context window is unknown', () => {
+		const [action] = mapTokenUsageUpdated(createCodexSessionMapState(), {
+			threadId: 'thr_1',
+			turnId: 'turn_a',
+			tokenUsage: {
+				last: { inputTokens: 10, cachedInputTokens: 4, cacheWriteInputTokens: 0, outputTokens: 6, reasoningOutputTokens: 2, totalTokens: 16 },
+				total: { inputTokens: 100, cachedInputTokens: 40, cacheWriteInputTokens: 0, outputTokens: 60, reasoningOutputTokens: 20, totalTokens: 160 },
+				modelContextWindow: null,
+			},
+		});
+		assert.strictEqual(action.type, ActionType.ChatUsage);
+		if (action.type === ActionType.ChatUsage) {
+			assert.strictEqual(action.usage._meta?.contextUsage, undefined);
+			assert.strictEqual(action.usage._meta?.modelContextWindow, null);
+		}
 	});
 
 	test('thread/tokenUsage/updated accumulates whole-turn totals across model calls', () => {

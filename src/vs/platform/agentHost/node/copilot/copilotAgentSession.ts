@@ -3,10 +3,11 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { compactAutoModeResolved, compactContextAttribution, createLocalModelTurnExecutionMeta, isAiCreditsStatus, type UsageInfoMeta } from '../../common/meta/agentUsageMeta.js';
+import { compactAutoModeResolved, compactContextAttribution, createLocalModelTurnExecutionMeta, isAiCreditsStatus, type IAgentContextUsage, type UsageInfoMeta } from '../../common/meta/agentUsageMeta.js';
 import type { ILocalTurnExecution } from '../../common/localModel.js';
 import type { ILocalModelDirectRequestWait } from './localModelBridge/localModelProvider.js';
 import type { AttributedPermissionResult, CopilotClient, CopilotSession, CurrentToolMetadata, ElicitationContext, ElicitationFieldValue, ElicitationHandlerResult, ElicitationSchema, ElicitationSchemaField, ExitPlanModeCompletedData, ExitPlanModeRequest, ExitPlanModeResult, JsonValue, MessageOptions, NextActionPredictionOptions, NextActionPredictionSnapshot, MessageSource, PermissionDecisionSource, PermissionHandler, PermissionMode, PermissionRequest, PermissionRequestResult, PermissionResult, CreateSessionOptions, SessionEvent, SessionEventPayload, SessionHooks, SessionMode as CopilotSdkMode, Tool, ToolInvocation, ToolResultObject, McpServerStatus as SdkMcpServerStatus } from '@microsoft/copilot-sdk';
+import { toCopilotContextUsage } from './copilotContextUsage.js';
 import { attributePermissionResult, isPermissionDeniedKind, permissionResultToConfirmKind } from './copilotPermissionAttribution.js';
 import { attributePromptResult } from './copilotPromptAttribution.js';
 import { McpSkillCacheWriter } from '../shared/mcpSkillCache.js';
@@ -2377,6 +2378,8 @@ export class CopilotAgentSession extends Disposable {
 	private _localModelTurn: { readonly turnId: string; readonly generation: number } | undefined;
 	/** The last root-scope usage reported for a turn; the attribution is merged into it (`ChatUsage` replaces usage). */
 	private _lastRootUsage: { readonly turnId: string; readonly usage: UsageInfo } | undefined;
+	/** Latest context-window occupancy reported by the runtime for the parent conversation. */
+	private _lastContextUsage: IAgentContextUsage | undefined;
 	/** The session's selected model id, for usage accounting of bound direct chats. */
 	private _localModelSelection: string | undefined;
 	private _workingDirectoryMutationInProgress = false;
@@ -3088,7 +3091,19 @@ export class CopilotAgentSession extends Disposable {
 			this._logService.error(`[Copilot:${this.sessionId}] ${action.type} emitted after cancellation; dropping`);
 			return;
 		}
-		if (action.type === ActionType.ChatUsage && !parentToolCallId && this._launchPlan.localModelProvider) {
+		if (action.type === ActionType.ChatUsage && !parentToolCallId && this._lastContextUsage) {
+			action = {
+				...action,
+				usage: {
+					...action.usage,
+					_meta: {
+						...action.usage._meta,
+						contextUsage: this._lastContextUsage,
+					},
+				},
+			};
+		}
+		if (action.type === ActionType.ChatUsage && !parentToolCallId) {
 			this._lastRootUsage = { turnId: action.turnId, usage: action.usage };
 		}
 		if (action.type === ActionType.ChatDelta) {
@@ -8287,6 +8302,10 @@ export class CopilotAgentSession extends Disposable {
 				// new occupancy so the context-usage widget refreshes immediately. Emitted before
 				// `_completeActiveTurn` since the reducer drops usage for a non-active turn.
 				const usedTokens = result.contextWindow?.currentTokens;
+				const compactedContextUsage = toCopilotContextUsage(result.contextWindow);
+				if (compactedContextUsage) {
+					this._lastContextUsage = compactedContextUsage;
+				}
 				if (typeof usedTokens === 'number') {
 					// `session.compaction_complete` has already folded the summarization call's
 					// cost into the turn by the time this RPC resolves; refresh the session total
@@ -16385,6 +16404,28 @@ export class CopilotAgentSession extends Disposable {
 
 		store.add(wrapper.onSessionUsageInfo(e => {
 			this._logService.trace(`[Copilot:${sessionId}] Usage info: ${e.data.currentTokens}/${e.data.tokenLimit} tokens, ${e.data.messagesLength} messages`);
+			if (e.agentId) {
+				return;
+			}
+			const contextUsage = toCopilotContextUsage(e.data);
+			if (!contextUsage) {
+				return;
+			}
+			this._lastContextUsage = contextUsage;
+			const turnId = this._turnId;
+			if (turnId && this._lastRootUsage?.turnId === turnId && !this._dropLateRootTurnEvents) {
+				this._emitAction({
+					type: ActionType.ChatUsage,
+					turnId,
+					usage: {
+						...this._lastRootUsage.usage,
+						_meta: {
+							...this._lastRootUsage.usage._meta,
+							contextUsage,
+						},
+					},
+				});
+			}
 		}));
 
 		store.add(wrapper.onSessionCompactionStart(() => {
