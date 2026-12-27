@@ -174,7 +174,7 @@ export class ClaudeSdkPipeline extends Disposable {
 	 * operate on a disposed stream. Then lazily bind if nothing is bound yet.
 	 */
 	private async _ensureQueryBound(): Promise<Query> {
-		if (this._needsRebind) {
+		if (this._needsRebind || this._rebindPromise) {
 			await this._rebindQuery('recover');
 		}
 		if (!this._query) {
@@ -192,6 +192,7 @@ export class ClaudeSdkPipeline extends Disposable {
 	 */
 	private _bindWarmQuery(): Query {
 		const query = this._warm.query(this._queue.iterable);
+		this._queryGeneration++;
 		this._query = query;
 		this._router.resumeEditObservation();
 		return query;
@@ -236,8 +237,17 @@ export class ClaudeSdkPipeline extends Disposable {
 	/** Set when the consumer loop ends in error (cancellation OR crash). Read by {@link send} to trigger rebind. */
 	private _needsRebind = false;
 
-	/** Tracks whether the consumer loop is currently draining {@link _query}. */
-	private _consumerLoopRunning = false;
+	/** The query whose consumer loop is active, if any. */
+	private _consumerLoopQuery: Query | undefined;
+
+	/** Bumped whenever the bound query is invalidated or replaced so stale loops drop messages. */
+	private _queryGeneration = 0;
+
+	/** In-flight rebuild shared by concurrent recovery/restart callers. */
+	private _rebindPromise: Promise<void> | undefined;
+
+	/** A restart request that arrived while another rebuild was already running. */
+	private _pendingRestartRebind: Promise<void> | undefined;
 
 	private readonly _onDidProduceSignal = this._register(new Emitter<AgentSignal>());
 	/**
@@ -448,7 +458,7 @@ export class ClaudeSdkPipeline extends Disposable {
 	 * the attached rematerializer before queueing.
 	 */
 	async send(prompt: SDKUserMessage, turnId: string, clientContext?: IAgentHostClientTelemetryContext): Promise<void> {
-		if (this._needsRebind) {
+		if (this._needsRebind || this._rebindPromise) {
 			await this._rebindQuery('recover');
 		}
 		if (this._abortController.signal.aborted) {
@@ -615,37 +625,24 @@ export class ClaudeSdkPipeline extends Disposable {
 		this._queue.bindAbortSignal(controller.signal);
 	}
 
+	/**
+	 * Starts a consumer loop for the current {@link _query} if one is not already
+	 * running for that exact query. A rebind may swap in a new query while the
+	 * old query's stream is still winding down; each query gets its own loop so
+	 * the replacement is drained immediately and the old loop's stale messages
+	 * are dropped by the generation guard instead of blocking the handoff.
+	 */
 	private _ensureConsumerLoop(): void {
-		if (this._consumerLoopRunning) {
+		const query = this._query;
+		if (!query || this._consumerLoopQuery === query) {
 			return;
 		}
-		this._consumerLoopRunning = true;
-		this._runConsumerLoop();
-	}
-
-	/**
-	 * Runs one {@link _processMessages} pass over the live {@link _query} and,
-	 * when it ends, decides whether to hand off to a fresh pass.
-	 *
-	 * A rebind ({@link _rebindQuery}) swaps in a new `_query` while the loop is
-	 * still draining the OLD (now-disposed) one; that old pass then ends with
-	 * the "stream ended without a result" guard. Because `_consumerLoopRunning`
-	 * stays `true` for the whole handoff, the {@link send} that queued the
-	 * post-rebind prompt already saw {@link _ensureConsumerLoop} no-op — so if
-	 * this pass just stopped, nothing would ever read the new query and `send`
-	 * would hang. Detect the swap (current `_query` differs from the one this
-	 * pass bound) and re-arm for it instead. Abort / crash / dispose leave
-	 * `_query` cleared (or the store disposed), so they fall through to stop.
-	 */
-	private _runConsumerLoop(): void {
-		const boundQuery = this._query;
-		void this._processMessages()
+		this._consumerLoopQuery = query;
+		void this._processMessages(query)
 			.catch(err => this._logService.error(`[ClaudeSdkPipeline:${this.sessionId}] _processMessages crashed: ${err}`))
 			.finally(() => {
-				if (!this._store.isDisposed && this._query && this._query !== boundQuery) {
-					this._runConsumerLoop();
-				} else {
-					this._consumerLoopRunning = false;
+				if (this._consumerLoopQuery === query) {
+					this._consumerLoopQuery = undefined;
 				}
 			});
 	}
@@ -679,13 +676,45 @@ export class ClaudeSdkPipeline extends Disposable {
 	 * rematerializer. Re-applies the current model /
 	 * effort / permission mode to the fresh Query.
 	 */
-	private async _rebindQuery(reason: 'restart' | 'recover'): Promise<void> {
+	private _rebindQuery(reason: 'restart' | 'recover'): Promise<void> {
+		if (this._rebindPromise) {
+			// A recovery caller can share the rebuild already in flight; a restart
+			// caller must run afterwards so its fresh materialization inputs win.
+			if (reason === 'recover') {
+				return this._pendingRestartRebind ?? this._rebindPromise;
+			}
+			if (!this._pendingRestartRebind) {
+				const previous = this._rebindPromise;
+				const queued = previous.catch(() => undefined).then(() => {
+					if (this._pendingRestartRebind === queued) {
+						this._pendingRestartRebind = undefined;
+					}
+					return this._rebindQuery('restart');
+				});
+				this._pendingRestartRebind = queued;
+			}
+			return this._pendingRestartRebind;
+		}
+		const rebind = this._performRebind(reason).finally(() => {
+			if (this._rebindPromise === rebind) {
+				this._rebindPromise = undefined;
+			}
+		});
+		this._rebindPromise = rebind;
+		return rebind;
+	}
+
+	private async _performRebind(reason: 'restart' | 'recover'): Promise<void> {
 		if (this._store.isDisposed) {
 			throw new CancellationError();
 		}
 		if (!this._rematerializer) {
 			throw new Error(`ClaudeSdkPipeline.rebind: no rematerializer attached (reason=${reason})`);
 		}
+		// Invalidate the old query before awaiting the rematerializer so its
+		// consumer loop treats the ensuing stream end as expected instead of
+		// marking the pipeline unhealthy and failing the queue mid-rebind.
+		this._queryGeneration++;
 		const oldWarm = this._warm;
 		const placeholder = new AbortController();
 		// Accept recovery cancellation without closing the old prompt stream before interruption.
@@ -750,19 +779,16 @@ export class ClaudeSdkPipeline extends Disposable {
 	 * On any uncaught error (cancellation, transport failure, or the
 	 * post-loop "stream ended without result" guard) the catch block
 	 * rejects every pending entry's deferred with the same error and
-	 * marks `_needsRebind=true`. Cancellation is swallowed (don't
-	 * rethrow); other errors propagate to the void caller's `.catch` for
-	 * logging.
+	 * marks `_needsRebind=true`, unless this pass was already invalidated
+	 * by a rebind. Cancellation is swallowed (don't rethrow); other errors
+	 * propagate to the void caller's `.catch` for logging.
 	 */
-	private async _processMessages(): Promise<void> {
-		const query = this._query;
+	private async _processMessages(query: Query): Promise<void> {
 		const signal = this._abortController.signal;
-		if (!query) {
-			throw new Error('ClaudeSdkPipeline._processMessages called before query was bound');
-		}
+		const generation = this._queryGeneration;
 		try {
 			for await (const message of query) {
-				if (signal.aborted || this._needsRebind || this._query !== query) {
+				if (signal.aborted || this._needsRebind || this._query !== query || this._queryGeneration !== generation) {
 					continue;
 				}
 				if (message.type === 'system' && message.subtype === 'init') {
@@ -796,7 +822,7 @@ export class ClaudeSdkPipeline extends Disposable {
 					} catch (handlerErr) {
 						this._logService.warn(`[ClaudeSdkPipeline:${this.sessionId}] router threw, skipping: ${handlerErr}`);
 					}
-					if (signal.aborted || this._needsRebind || this._query !== query) {
+					if (signal.aborted || this._needsRebind || this._query !== query || this._queryGeneration !== generation) {
 						continue;
 					}
 					const completed = this._queue.settleResult(consumedUuids);
@@ -835,13 +861,13 @@ export class ClaudeSdkPipeline extends Disposable {
 			if (signal.aborted) {
 				throw new CancellationError();
 			}
-			// A rebind ({@link _rebindQuery}) swaps in a fresh `_query` and
-			// disposes the old one, ending THIS pass's stream cleanly. That is
-			// expected — return quietly and let {@link _runConsumerLoop} hand
-			// off to the new query. Only an unexpected end of the *current*
-			// query (no swap) is the real "stream ended without a result"
-			// failure that should mark the pipeline for recovery.
-			if (this._query !== query) {
+			// A rebind ({@link _rebindQuery}) invalidates this query and swaps in
+			// a fresh one, ending THIS pass's stream cleanly. That is expected —
+			// return quietly; the new query has its own consumer loop. Only an
+			// unexpected end of the *current* query (no swap) is the real
+			// "stream ended without a result" failure that should mark the
+			// pipeline for recovery.
+			if (this._query !== query || this._queryGeneration !== generation) {
 				return;
 			}
 			throw new Error('Claude SDK stream ended without a result message');
@@ -851,11 +877,13 @@ export class ClaudeSdkPipeline extends Disposable {
 			// unwinding pass whose query was already swapped by a rebind must
 			// not clobber the fresh one. Mark unhealthy (keep the handle for
 			// teardown); the next `send` rebinds.
-			if (this._query === query) {
+			if (this._query === query && this._queryGeneration === generation) {
 				this._queue.failAll(fatal);
 				this._needsRebind = true;
 			}
-			if (!isCancellationError(fatal)) {
+			// A stale pass's failure is expected teardown noise from the invalidated
+			// query; only the live owner reports crashes.
+			if (!isCancellationError(fatal) && this._query === query && this._queryGeneration === generation) {
 				throw fatal;
 			}
 		}

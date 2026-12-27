@@ -15,7 +15,7 @@ import { ChatOriginKind, type Turn } from '../../common/state/protocol/state.js'
 import { decodeProviderData } from '../agentChatBackings.js';
 import type { IAgentHostSavedChatBacking, IAgentHostSavedChatReadContext, IAgentHostSavedChatReader } from '../agentHostSavedChatService.js';
 import { IClaudeAgentSdkService } from './claudeAgentSdkService.js';
-import { mapSessionMessagesToTurns } from './claudeReplayMapper.js';
+import { getClaudeContinuationTitle, hasCompactSummary, mapSessionMessagesToTurns, type IClaudeReplayContinuationSource } from './claudeReplayMapper.js';
 import { scanTranscriptForAgentIds } from './claudeSubagentRegistry.js';
 import { ClaudeTerminalOutputs } from './claudeTerminalOutput.js';
 
@@ -46,7 +46,12 @@ export class ClaudeSavedChatReader implements IAgentHostSavedChatReader {
 		if (!available) {
 			throw new Error(localize('claude.savedChat.sdkUnavailable', "The local Claude history reader is not available."));
 		}
-		let turns = await this._readTranscript(sdkSessionId, parent?.chat ?? context.chat, token);
+		const continuation = {
+			sourceSession: context.session.toString(),
+			sourceChat: context.chat.toString(),
+			reason: 'compaction' as const,
+		};
+		let turns = await this._readTranscript(sdkSessionId, parent?.chat ?? context.chat, token, continuation);
 		if (spawn) {
 			const agentId = scanTranscriptForAgentIds(turns).get(spawn.toolCallId);
 			if (!agentId) {
@@ -64,10 +69,23 @@ export class ClaudeSavedChatReader implements IAgentHostSavedChatReader {
 		return turns;
 	}
 
-	private async _readTranscript(sdkSessionId: string, chat: URI, token: CancellationToken): Promise<readonly Turn[]> {
+	private async _readTranscript(sdkSessionId: string, chat: URI, token: CancellationToken, continuation?: IClaudeReplayContinuationSource): Promise<readonly Turn[]> {
 		const messages = await this._sdk.getSessionMessages(sdkSessionId, { includeSystemMessages: true });
 		throwIfCancelled(token);
-		const turns = mapSessionMessagesToTurns(messages, chat, this._logService);
+		let resolvedContinuation = continuation;
+		if (continuation && !continuation.sourceTitle && hasCompactSummary(messages)) {
+			try {
+				const info = await this._sdk.getSessionInfo(sdkSessionId);
+				const sourceTitle = getClaudeContinuationTitle(info);
+				if (sourceTitle) {
+					resolvedContinuation = { ...continuation, sourceTitle };
+				}
+			} catch (err) {
+				this._logService.warn(`[Claude] getSessionInfo failed while resolving continuation title for ${sdkSessionId}`, err);
+			}
+			throwIfCancelled(token);
+		}
+		const turns = mapSessionMessagesToTurns(messages, chat, this._logService, resolvedContinuation);
 		if (turns.length > 0) {
 			return turns;
 		}

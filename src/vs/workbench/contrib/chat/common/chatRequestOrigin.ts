@@ -9,18 +9,27 @@ import { createDecorator } from '../../../../platform/instantiation/common/insta
 
 export const enum ChatRequestOriginKind {
 	Delegation = 'delegation',
+	/** The request starts a conversation continued from another chat or after context compaction. */
+	Continuation = 'continuation',
 }
+
+export type ChatRequestContinuationReason = 'compaction' | 'handoff';
 
 export interface IChatRequestOrigin {
 	readonly kind: ChatRequestOriginKind;
 	readonly sourceSessionResource: URI;
 	readonly delegationScope?: 'chat' | 'session';
+	/** Human-readable title of the source conversation, when known. */
+	readonly sourceTitle?: string;
+	readonly continuationReason?: ChatRequestContinuationReason;
 }
 
 export interface ISerializableChatRequestOrigin {
 	readonly kind: ChatRequestOriginKind;
 	readonly sourceSessionResource: UriComponents;
 	readonly delegationScope?: 'chat' | 'session';
+	readonly sourceTitle?: string;
+	readonly continuationReason?: ChatRequestContinuationReason;
 }
 
 export function serializeChatRequestOrigin(origin: IChatRequestOrigin): ISerializableChatRequestOrigin {
@@ -28,11 +37,13 @@ export function serializeChatRequestOrigin(origin: IChatRequestOrigin): ISeriali
 		kind: origin.kind,
 		sourceSessionResource: origin.sourceSessionResource.toJSON(),
 		...(origin.delegationScope ? { delegationScope: origin.delegationScope } : {}),
+		...(origin.sourceTitle ? { sourceTitle: origin.sourceTitle } : {}),
+		...(origin.continuationReason ? { continuationReason: origin.continuationReason } : {}),
 	};
 }
 
 export function reviveChatRequestOrigin(origin: ISerializableChatRequestOrigin | undefined): IChatRequestOrigin | undefined {
-	if (origin?.kind !== ChatRequestOriginKind.Delegation) {
+	if (origin?.kind !== ChatRequestOriginKind.Delegation && origin?.kind !== ChatRequestOriginKind.Continuation) {
 		return undefined;
 	}
 	const sourceSessionResource = URI.revive(origin.sourceSessionResource);
@@ -40,6 +51,8 @@ export function reviveChatRequestOrigin(origin: ISerializableChatRequestOrigin |
 		kind: origin.kind,
 		sourceSessionResource,
 		...(origin.delegationScope ? { delegationScope: origin.delegationScope } : {}),
+		...(origin.sourceTitle ? { sourceTitle: origin.sourceTitle } : {}),
+		...(origin.continuationReason ? { continuationReason: origin.continuationReason } : {}),
 	} : undefined;
 }
 

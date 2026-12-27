@@ -20,10 +20,12 @@ import {
 	type ToolCallCompletedState,
 	type ToolCallResponsePart,
 	type ToolResultContent,
+	type Message,
 	type Turn,
 } from '../../common/state/protocol/state.js';
 import { buildSubagentSessionUri } from '../../common/state/sessionState.js';
 import { readToolCallMeta } from '../../common/meta/agentToolCallMeta.js';
+import { toAgentMessageContinuationMeta } from '../../common/meta/agentMessageContinuationMeta.js';
 import { formatGenericToolInput } from '../../common/streamingToolCallDisplay.js';
 import { buildClaudeToolMeta, getClaudeInvocationMessage, getClaudePastTenseMessage, getClaudeToolDisplayName, getClaudeToolInputString } from './claudeToolDisplay.js';
 import { hasClientToolNamePrefix, stripClientToolNamePrefix } from './clientTools/claudeClientToolMcpServer.js';
@@ -44,12 +46,21 @@ import { hasClientToolNamePrefix, stripClientToolNamePrefix } from './clientTool
  * `'user'` envelope and must resolve back to the announcing `tool_use`'s
  * turn. This mapper builds an equivalent local map during its single pass.
  */
+/** Where a compacted transcript continues from, recorded on the synthetic continuation turn. */
+export interface IClaudeReplayContinuationSource {
+	readonly sourceSession: string;
+	readonly sourceChat?: string;
+	readonly sourceTitle?: string;
+	readonly reason?: 'compaction' | 'handoff';
+}
+
 export function mapSessionMessagesToTurns(
 	messages: readonly SessionMessage[],
 	session: URI,
 	logService: ILogService,
+	continuation?: IClaudeReplayContinuationSource,
 ): readonly Turn[] {
-	const builder = new ReplayBuilder(session, logService);
+	const builder = new ReplayBuilder(session, logService, continuation);
 	for (const msg of messages) {
 		const parsed = parseSessionMessage(msg);
 		if (parsed === undefined) {
@@ -69,6 +80,32 @@ export function mapSessionMessagesToTurns(
  * Reuses {@link parseSessionMessage} so the turn-boundary rule matches
  * {@link ReplayBuilder}; always returns an envelope `uuid`, never a `msg_…` id.
  */
+/**
+ * Selects the human-readable title from Claude SDK session metadata, preferring
+ * a user-assigned title over the SDK's generated summary.
+ */
+export function getClaudeContinuationTitle(info: { readonly customTitle?: string; readonly summary?: string } | undefined): string | undefined {
+	return info?.customTitle?.trim() || info?.summary?.trim() || undefined;
+}
+
+/**
+ * Returns whether a transcript slice contains a synthetic compaction-summary
+ * envelope. Callers use this to resolve the continuation title only when a
+ * continuation marker will actually be produced.
+ */
+export function hasCompactSummary(messages: readonly SessionMessage[]): boolean {
+	for (const msg of messages) {
+		if (msg.type !== 'user') {
+			continue;
+		}
+		const content = readUserContent(msg.message);
+		if (content !== undefined && isCompactSummaryMessage(msg, content)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 export function resolveForkAnchorUuid(messages: readonly SessionMessage[], turnId: string): string | undefined {
 	let turnOpen = false;
 	let seenTarget = false;
@@ -78,7 +115,7 @@ export function resolveForkAnchorUuid(messages: readonly SessionMessage[], turnI
 		if (parsed === undefined) {
 			continue;
 		}
-		if (parsed.kind === 'user-text') {
+		if (parsed.kind === 'user-text' || parsed.kind === 'compact-summary') {
 			if (seenTarget) {
 				// First genuine user-text after turn N started → turn N is over.
 				break;
@@ -128,6 +165,7 @@ interface AssistantBlock { readonly type: string; readonly text?: string; readon
  */
 type ParsedSessionMessage =
 	| { readonly kind: 'user-text'; readonly uuid: string; readonly text: string; readonly timestamp?: string }
+	| { readonly kind: 'compact-summary'; readonly uuid: string; readonly timestamp?: string }
 	| { readonly kind: 'user-tool-results'; readonly uuid: string; readonly results: readonly UserToolResultBlock[]; readonly timestamp?: string }
 	| { readonly kind: 'assistant'; readonly uuid: string; readonly blocks: readonly AssistantBlock[]; readonly isInner: boolean; readonly timestamp?: string }
 	| { readonly kind: 'system-notification'; readonly uuid: string; readonly subtype: string; readonly text: string; readonly timestamp?: string };
@@ -155,10 +193,16 @@ function parseUserMessage(msg: SessionMessage, timestamp: string | undefined): P
 	if (content === undefined) {
 		return undefined;
 	}
+	if (isCompactSummaryMessage(msg, content)) {
+		return { kind: 'compact-summary', uuid: msg.uuid, timestamp };
+	}
 	if (isCliEchoContent(content)) {
 		return undefined;
 	}
 	if (typeof content === 'string') {
+		if (isTaskNotificationText(content)) {
+			return undefined;
+		}
 		return { kind: 'user-text', uuid: msg.uuid, text: content, timestamp };
 	}
 	const textBlocks = content.filter((b): b is UserTextBlock => b.type === 'text');
@@ -170,7 +214,12 @@ function parseUserMessage(msg: SessionMessage, timestamp: string | undefined): P
 	// model-only context blocks (resource references, browser-page status, ...)
 	// after it. Drop those synthetic blocks on replay so a restored session
 	// shows the same user prompt the live view showed.
-	const visibleTextBlocks = textBlocks.filter((block, index) => index === 0 || !isSyntheticUserTextBlock(block.text));
+	// Task notifications are standalone synthetic user envelopes, so they are
+	// dropped even when they are the first (or only) text block.
+	const visibleTextBlocks = textBlocks.filter((block, index) => !isTaskNotificationText(block.text) && (index === 0 || !isSyntheticUserTextBlock(block.text)));
+	if (visibleTextBlocks.length === 0) {
+		return undefined;
+	}
 	// Mixed or text-only: text wins — matches prior behavior where tool_results
 	// in a text-bearing envelope are dropped (they should already have been delivered).
 	return { kind: 'user-text', uuid: msg.uuid, text: visibleTextBlocks.map(b => b.text).join('\n'), timestamp };
@@ -227,6 +276,27 @@ const ALLOWED_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set([
 const CLI_ECHO_MARKER_PATTERN = /^<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat)>/;
 
 /**
+ * The synthetic user envelope Claude Code writes after auto-compaction. Its
+ * content is model context (a summary of the dropped history), not a prompt a
+ * user typed, so replay turns it into a continuation marker instead of a user
+ * turn. The SDK sets `isCompactSummary`/`isVisibleInTranscriptOnly`; older or
+ * persisted entries only carry the fixed prefix.
+ */
+const COMPACT_SUMMARY_PREFIX = 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.';
+
+function isCompactSummaryMessage(
+	msg: SessionMessage,
+	content: string | ReadonlyArray<UserTextBlock | UserToolResultBlock>,
+): boolean {
+	const envelope = msg as SessionMessage & { isCompactSummary?: unknown; isVisibleInTranscriptOnly?: unknown; isMeta?: unknown; is_meta?: unknown };
+	const text = typeof content === 'string' ? content : content.find((b): b is UserTextBlock => b.type === 'text')?.text;
+	if (envelope.isCompactSummary === true && envelope.isVisibleInTranscriptOnly === true) {
+		return true;
+	}
+	return typeof text === 'string' && text.startsWith(COMPACT_SUMMARY_PREFIX);
+}
+
+/**
  * Model-only context blocks appended to a user turn's content array after
  * the real prompt. They are context for the model, not user-authored text:
  *   - resource-reference reminders built by `claudePromptResolver`
@@ -243,9 +313,20 @@ const BROWSER_PAGES_STATUS_PREFIXES: readonly string[] = [
 	'No browser pages are currently shared with you.',
 ];
 
+const TASK_NOTIFICATION_OPEN = '<task-notification>';
+const TASK_NOTIFICATION_CLOSE = '</task-notification>';
+
+function isTaskNotificationText(text: string): boolean {
+	const trimmed = text.trim();
+	return trimmed.startsWith(TASK_NOTIFICATION_OPEN) && trimmed.endsWith(TASK_NOTIFICATION_CLOSE);
+}
+
 function isSyntheticUserTextBlock(text: string): boolean {
 	const trimmed = text.trim();
 	if (trimmed.startsWith(SYSTEM_REMINDER_OPEN) && trimmed.endsWith(SYSTEM_REMINDER_CLOSE)) {
+		return true;
+	}
+	if (isTaskNotificationText(trimmed)) {
 		return true;
 	}
 	return BROWSER_PAGES_STATUS_PREFIXES.some(prefix => trimmed.startsWith(prefix));
@@ -266,6 +347,8 @@ export function missingPromptPlaceholder(): string {
 interface InProgressTurn {
 	readonly id: string;
 	readonly userText: string;
+	/** Message used for the closed turn when it differs from a plain user prompt (e.g. a compaction continuation marker). */
+	readonly message?: Message;
 	readonly startedAt?: string;
 	lastResponseAt?: string;
 	readonly responseParts: ResponsePart[];
@@ -305,7 +388,11 @@ class ReplayBuilder {
 	/** `tool_result` blocks whose announcing `tool_use` was not in the slice. Reported once by {@link finish}. */
 	private _orphanToolResults = 0;
 
-	constructor(private readonly _session: URI, private readonly _logService: ILogService) { }
+	constructor(
+		private readonly _session: URI,
+		private readonly _logService: ILogService,
+		private readonly _continuation?: IClaudeReplayContinuationSource,
+	) { }
 
 	consume(msg: ParsedSessionMessage): void {
 		switch (msg.kind) {
@@ -315,6 +402,22 @@ class ReplayBuilder {
 					id: msg.uuid,
 					userText: msg.text,
 					startedAt: msg.timestamp,
+					responseParts: [],
+					pendingToolUseIds: new Set(),
+					toolCallParts: new Map(),
+				};
+				return;
+			case 'compact-summary':
+				this._closeActive();
+				this._active = {
+					id: msg.uuid,
+					userText: '',
+					startedAt: msg.timestamp,
+					message: {
+						text: '',
+						origin: { kind: MessageKind.SystemNotification },
+						...(this._continuation ? { _meta: toAgentMessageContinuationMeta(this._continuation) } : {}),
+					},
 					responseParts: [],
 					pendingToolUseIds: new Set(),
 					toolCallParts: new Map(),
@@ -534,7 +637,7 @@ class ReplayBuilder {
 			id: a.id,
 			startedAt: a.startedAt,
 			duration,
-			message: { text: a.userText, origin: { kind: MessageKind.User } },
+			message: a.message ?? { text: a.userText, origin: { kind: MessageKind.User } },
 			responseParts: a.responseParts,
 			usage: undefined,
 			state,

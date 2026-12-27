@@ -22,10 +22,17 @@ suite('ChatRequestOrigin', () => {
 			sourceSessionResource: URI.parse('agent-host-session://copilot/source?turn=turn-1'),
 			delegationScope: 'session' as const,
 		};
+		const continuation = {
+			kind: ChatRequestOriginKind.Continuation,
+			sourceSessionResource: URI.parse('agent-host-session://claude/source?chat=default'),
+			sourceTitle: 'Original conversation',
+			continuationReason: 'compaction' as const,
+		};
 		assert.deepStrictEqual([
 			reviveChatRequestOrigin(serializeChatRequestOrigin(origin)),
 			reviveChatRequestOrigin(serializeChatRequestOrigin(scopedDelegation)),
-		], [origin, scopedDelegation]);
+			reviveChatRequestOrigin(serializeChatRequestOrigin(continuation)),
+		], [origin, scopedDelegation, continuation]);
 	});
 
 	test('opens with the first provider that handles the origin', async () => {

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { CCAModel } from '@vscode/copilot-api';
-import type { ModelInfo, OnElicitation, Options, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ModelInfo, OnElicitation, Options, SDKSessionInfo, SessionMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as fs from 'fs/promises';
 import { Limiter, retry, SequencerByKey } from '../../../../base/common/async.js';
@@ -53,7 +53,7 @@ import { ClaudeSdkPackage, IClaudeAgentSdkService } from './claudeAgentSdkServic
 import { buildModelEnumerationOptions } from './claudeSdkOptions.js';
 import { isClaudeAccountSetUp, resolveClaudeTransportMode, type ClaudeTransportMode } from './claudeTransportMode.js';
 import { mergeClaudeModelCatalogs, resolveClaudeSessionTransport } from './claudeModelSelection.js';
-import { mapSessionMessagesToTurns, resolveForkAnchorUuid } from './claudeReplayMapper.js';
+import { getClaudeContinuationTitle, hasCompactSummary, mapSessionMessagesToTurns, resolveForkAnchorUuid, type IClaudeReplayContinuationSource } from './claudeReplayMapper.js';
 import { getSubagentTranscript } from './claudeSubagentResolver.js';
 import { SubagentRegistry } from './claudeSubagentRegistry.js';
 import { ClaudeAgentSession } from './claudeAgentSession.js';
@@ -1703,7 +1703,12 @@ export class ClaudeAgent extends Disposable implements IAgent {
 		}
 		const { sessionId } = await this._sdkService.forkSession(sourceSdkId, { upToMessageId });
 		const anchorIndex = messages.findIndex(message => message.uuid === upToMessageId);
-		const inheritedTurns = mapSessionMessagesToTurns(messages.slice(0, anchorIndex + 1), fork.source, this._logService);
+		const sourceMessages = messages.slice(0, anchorIndex + 1);
+		const inheritedTurns = mapSessionMessagesToTurns(sourceMessages, fork.source, this._logService, await this._resolveContinuationSource(sourceSdkId, sourceMessages, {
+			sourceSession: fork.source.toString(),
+			sourceChat: fork.source.toString(),
+			reason: 'compaction',
+		}));
 		return { sessionId, inheritedTurnId: inheritedTurns.at(-1)?.id };
 	}
 
@@ -2102,7 +2107,11 @@ export class ClaudeAgent extends Disposable implements IAgent {
 		if (!context.sdkSessionId) {
 			return [];
 		}
-		const turns = await this._reconstructTurns(context.sdkSessionId, context.chat, sess?.subagents);
+		const turns = await this._reconstructTurns(context.sdkSessionId, context.chat, sess?.subagents, {
+			sourceSession: context.owner.get().toString(),
+			sourceChat: context.chat.toString(),
+			reason: 'compaction',
+		});
 		await this._terminalOutputs.restore(context.resource, context.owner.get(), context.chat, turns);
 		return turns;
 	}
@@ -2151,7 +2160,21 @@ export class ClaudeAgent extends Disposable implements IAgent {
 	 * SDK encoded in Task tool_result blocks. Resilient: any failure warn-logs
 	 * and returns `[]` rather than propagating.
 	 */
-	private async _reconstructTurns(sdkSessionId: string, routingUri: URI, subagents: SubagentRegistry | undefined): Promise<readonly Turn[]> {
+	private async _resolveContinuationSource(sdkSessionId: string, messages: readonly SessionMessage[], continuation: IClaudeReplayContinuationSource | undefined): Promise<IClaudeReplayContinuationSource | undefined> {
+		if (!continuation || continuation.sourceTitle || !hasCompactSummary(messages)) {
+			return continuation;
+		}
+		try {
+			const info = await this._sdkService.getSessionInfo(sdkSessionId);
+			const sourceTitle = getClaudeContinuationTitle(info);
+			return sourceTitle ? { ...continuation, sourceTitle } : continuation;
+		} catch (err) {
+			this._logService.warn(`[Claude] getSessionInfo failed while resolving continuation title for ${sdkSessionId}`, err);
+			return continuation;
+		}
+	}
+
+	private async _reconstructTurns(sdkSessionId: string, routingUri: URI, subagents: SubagentRegistry | undefined, continuation?: IClaudeReplayContinuationSource): Promise<readonly Turn[]> {
 		let messages;
 		try {
 			messages = await this._sdkService.getSessionMessages(sdkSessionId, { includeSystemMessages: true });
@@ -2159,9 +2182,10 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			this._logService.warn(`[Claude] getSessionMessages SDK fetch failed for ${sdkSessionId}`, err);
 			return [];
 		}
+		const resolvedContinuation = await this._resolveContinuationSource(sdkSessionId, messages, continuation);
 		let turns: readonly Turn[];
 		try {
-			turns = mapSessionMessagesToTurns(messages, routingUri, this._logService);
+			turns = mapSessionMessagesToTurns(messages, routingUri, this._logService, resolvedContinuation);
 		} catch (err) {
 			// Defensive boundary: a single malformed SDK message must not
 			// blow up the entire transcript read.

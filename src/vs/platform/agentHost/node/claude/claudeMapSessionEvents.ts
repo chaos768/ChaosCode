@@ -485,6 +485,14 @@ function mapResult(
 		// reported model. Phase 6 turns are single-model; multi-model
 		// attribution is a Phase 7+ concern.
 		const modelKey = Object.keys(message.modelUsage)[0];
+		const cacheCreationInputTokens = typeof message.usage.cache_creation_input_tokens === 'number' ? message.usage.cache_creation_input_tokens : 0;
+		const contextWindow = modelKey ? message.modelUsage[modelKey]?.contextWindow : undefined;
+		// Anthropic reports cache reads/writes separately from `input_tokens`, so
+		// the context-window occupancy is the sum of all four token buckets.
+		const contextUsage = modelKey && typeof contextWindow === 'number' && Number.isFinite(contextWindow) && contextWindow > 0 ? {
+			currentTokens: message.usage.input_tokens + cacheCreationInputTokens + message.usage.cache_read_input_tokens + message.usage.output_tokens,
+			tokenLimit: contextWindow,
+		} : undefined;
 		// Per-turn credits are deliberately NOT derived from
 		// `total_cost_usd`: that is the SDK's Anthropic-list-price USD
 		// estimate, not what CAPI actually bills. Real Copilot credits come
@@ -502,20 +510,23 @@ function mapResult(
 					outputTokens: message.usage.output_tokens,
 					cacheReadTokens: message.usage.cache_read_input_tokens,
 					...(modelKey ? { model: modelKey } : {}),
-					...(modelKey ? {
+					...((modelKey || contextUsage) ? {
 						_meta: {
-							turnTokenTotals: [{
-								model: modelKey,
-								inputTokens: message.usage.input_tokens,
-								cachedTokens: message.usage.cache_read_input_tokens,
-								outputTokens: message.usage.output_tokens,
-							}],
-							directTurnTokenTotals: [{
-								model: modelKey,
-								inputTokens: message.usage.input_tokens,
-								cachedTokens: message.usage.cache_read_input_tokens,
-								outputTokens: message.usage.output_tokens,
-							}],
+							...(modelKey ? {
+								turnTokenTotals: [{
+									model: modelKey,
+									inputTokens: message.usage.input_tokens,
+									cachedTokens: message.usage.cache_read_input_tokens,
+									outputTokens: message.usage.output_tokens,
+								}],
+								directTurnTokenTotals: [{
+									model: modelKey,
+									inputTokens: message.usage.input_tokens,
+									cachedTokens: message.usage.cache_read_input_tokens,
+									outputTokens: message.usage.output_tokens,
+								}],
+							} : {}),
+							...(contextUsage ? { contextUsage } : {}),
 						},
 					} : {}),
 				},

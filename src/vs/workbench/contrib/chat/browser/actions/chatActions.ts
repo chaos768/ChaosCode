@@ -73,7 +73,17 @@ import { IChatEditorOptions } from '../widgetHosts/editor/chatEditor.js';
 import { ChatEditorInput, showClearEditingSessionConfirmation } from '../widgetHosts/editor/chatEditorInput.js';
 import { convertBufferToScreenshotVariable } from '../attachments/chatScreenshotContext.js';
 import { getChatSessionType, getNewChatSessionResource } from '../../common/model/chatUri.js';
-import { isAgentHostSessionResource, localChatSessionType } from '../../common/chatSessionsService.js';
+import { CONTINUE_IN_NEW_WINDOW_ACTION_ID } from '../../common/chatContextUsage.js';
+import { ChatRequestOriginKind, IChatRequestOrigin } from '../../common/chatRequestOrigin.js';
+import { buildDelegationTranscript, createDelegationTranscriptAttachment } from './chatContinueInAction.js';
+import { getAgentSessionProvider, getAgentSessionProviderName } from '../agentSessions/agentSessions.js';
+import { IAgentHostUntitledProvisionalSessionService } from '../agentSessions/agentHost/agentHostUntitledProvisionalSessionService.js';
+import { AMBIENT_AGENT_HOST_AUTHORITY, IAgentHostConnectionsService } from '../../../../../platform/agentHost/common/agentHostConnectionsService.js';
+import { StateComponents, getSessionChatResource } from '../../../../../platform/agentHost/common/state/sessionState.js';
+import { getAgentHostChatId } from '../../../../../platform/agentHost/common/agentHostChatIdentity.js';
+import { buildOpenSessionLinkUri } from '../../../../../platform/agentHost/common/openSessionLink.js';
+import { toAgentMessageContinuationMeta } from '../../../../../platform/agentHost/common/meta/agentMessageContinuationMeta.js';
+import { IChatSessionsService, isAgentHostSessionResource, isAgentHostTarget, localChatSessionType } from '../../common/chatSessionsService.js';
 import { COPILOT_HOOKS_REFERENCE_URL, getDocumentationUrl, PromptsType } from '../../common/promptSyntax/promptTypes.js';
 import { generateUuid } from '../../../../../base/common/uuid.js';
 import { ChatViewPane } from '../widgetHosts/viewPane/chatViewPane.js';
@@ -84,6 +94,13 @@ export const CHAT_CATEGORY = localize2('chat.category', 'Chat');
 export const MANAGE_AGENT_HOST_TOOL_APPROVALS_COMMAND_ID = '_chat.agentHost.manageToolApprovals';
 
 const COPILOT_CLI_AGENT_HOST_PROVIDER_ID = 'copilotcli';
+
+const CONTINUE_IN_NEW_WINDOW_WIDTH = 640;
+const CONTINUE_IN_NEW_WINDOW_HEIGHT = 640;
+
+function isChatWidgetArgument(value: unknown): value is IChatWidget {
+	return typeof value === 'object' && value !== null && 'viewModel' in value && 'input' in value;
+}
 
 export const ACTION_ID_NEW_CHAT = `workbench.action.chat.newChat`;
 export const ACTION_ID_NEW_EDIT_SESSION = `workbench.action.chat.newEditSession`;
@@ -1346,6 +1363,129 @@ export function registerChatActions() {
 			const widgetService = accessor.get(IChatWidgetService);
 			const widget = widgetService.lastFocusedWidget ?? (await widgetService.revealWidget());
 			widget?.input.showContextUsageDetails();
+		}
+	});
+
+	registerAction2(class ContinueInNewWindowAction extends Action2 {
+		constructor() {
+			super({
+				id: CONTINUE_IN_NEW_WINDOW_ACTION_ID,
+				title: localize2('chat.continueInNewWindow.label', "Continue in New Window"),
+				category: CHAT_CATEGORY,
+				precondition: ChatContextKeys.enabled,
+				menu: {
+					id: MenuId.ChatContextUsageActions,
+					group: 'navigation',
+					order: 1,
+				},
+			});
+		}
+
+		async run(accessor: ServicesAccessor, target?: unknown): Promise<void> {
+			const widgetService = accessor.get(IChatWidgetService);
+			const chatService = accessor.get(IChatService);
+			const chatSessionsService = accessor.get(IChatSessionsService);
+			const connectionsService = accessor.get(IAgentHostConnectionsService);
+			const provisionalService = accessor.get(IAgentHostUntitledProvisionalSessionService);
+			const logService = accessor.get(ILogService);
+
+			let sourceWidget: IChatWidget | undefined;
+			let sessionResource: URI | undefined;
+			if (isChatWidgetArgument(target)) {
+				sourceWidget = target;
+				sessionResource = target.viewModel?.sessionResource;
+			} else if (URI.isUri(target)) {
+				sessionResource = target;
+			} else if (typeof target === 'string') {
+				sessionResource = URI.parse(target);
+			} else {
+				sourceWidget = widgetService.lastFocusedWidget;
+				sessionResource = sourceWidget?.viewModel?.sessionResource;
+			}
+			if (!sessionResource) {
+				return;
+			}
+			sourceWidget ??= widgetService.getWidgetBySessionResource(sessionResource);
+
+			const sourceModel = sourceWidget?.viewModel?.model ?? chatService.getSession(sessionResource);
+			const transcript = buildDelegationTranscript(sourceModel?.getRequests().filter(request => !request.isSystemInitiated) ?? []);
+			if (!transcript) {
+				return;
+			}
+
+			const sessionType = getChatSessionType(sessionResource);
+			const provider = getAgentSessionProvider(sessionResource) ?? getAgentSessionProvider(sessionType);
+			const sourceContribution = chatSessionsService.getAllChatSessionContributions().find(contribution => contribution.type === sessionType || (provider !== undefined && getAgentSessionProvider(contribution.type) === provider));
+			const sourceName = sourceContribution?.displayName ?? (provider ? getAgentSessionProviderName(provider) : sessionType);
+
+			let backendSession: URI | undefined;
+			let connectionAuthority: string | undefined;
+			let sourceChat: string | undefined;
+			let stateTitle: string | undefined;
+			let stateChatTitle: string | undefined;
+			if (isAgentHostTarget(sessionType)) {
+				const provisionalBackend = provisionalService.get(sessionResource);
+				const resolution = provisionalBackend
+					? { backendSession: provisionalBackend, connectionAuthority: AMBIENT_AGENT_HOST_AUTHORITY, connection: connectionsService.ambientConnection }
+					: connectionsService.resolveSessionResource(sessionResource);
+				if (resolution) {
+					backendSession = resolution.backendSession;
+					connectionAuthority = resolution.connectionAuthority;
+					const rawState = resolution.connection.getSubscriptionUnmanaged(StateComponents.Session, resolution.backendSession)?.value;
+					const state = rawState instanceof Error ? undefined : rawState;
+					if (state) {
+						sourceChat = sessionResource.fragment ? getSessionChatResource(state, sessionResource.fragment, state.defaultChat) : state.defaultChat;
+						stateTitle = state.title?.trim() || undefined;
+						stateChatTitle = sourceChat ? state.chats.find(chat => chat.resource === sourceChat)?.title?.trim() || undefined : undefined;
+					}
+				}
+			}
+
+			const sourceTitle = stateChatTitle || stateTitle || sourceModel?.title?.trim() || undefined;
+			const sourceSessionResource = backendSession
+				? URI.parse(buildOpenSessionLinkUri(backendSession, sourceChat ? getAgentHostChatId(sourceChat) : undefined, undefined, connectionAuthority))
+				: sessionResource;
+			const metadata = backendSession
+				? toAgentMessageContinuationMeta({
+					sourceSession: backendSession.toString(),
+					...(sourceChat ? { sourceChat } : {}),
+					...(sourceTitle ? { sourceTitle } : {}),
+					reason: 'handoff',
+				})
+				: undefined;
+			const origin: IChatRequestOrigin = {
+				kind: ChatRequestOriginKind.Continuation,
+				sourceSessionResource,
+				...(sourceTitle ? { sourceTitle } : {}),
+				continuationReason: 'handoff',
+			};
+
+			const transcriptAttachment = createDelegationTranscriptAttachment(transcript, sourceName);
+			const newSessionResource = getNewChatSessionResource(sessionType);
+			const newWidget = await widgetService.openSession(newSessionResource, AUX_WINDOW_GROUP, {
+				pinned: true,
+				sessionTypeSelectionReason: 'currentSession',
+				auxiliary: {
+					compact: true,
+					bounds: { width: CONTINUE_IN_NEW_WINDOW_WIDTH, height: CONTINUE_IN_NEW_WINDOW_HEIGHT },
+				},
+			});
+			if (!newWidget) {
+				return;
+			}
+
+			const result = await chatService.sendRequest(newSessionResource, localize('chat.continueInNewWindow.prompt', "Continue the previous conversation from where it left off. Use the attached conversation history as context."), {
+				...(sourceWidget?.getSelectedModelRequestOptions() ?? {}),
+				agentIdSilent: sessionType,
+				...(transcriptAttachment ? { attachedContext: [transcriptAttachment] } : {}),
+				...(metadata ? { metadata } : {}),
+				origin,
+				isSystemInitiated: true,
+				systemInitiatedLabel: '',
+			});
+			if (result.kind === 'rejected') {
+				logService.warn(`[ContinueInNewWindow] Failed to send continuation request: ${result.reason}`);
+			}
 		}
 	});
 

@@ -176,6 +176,15 @@ export interface UsageInfoMeta {
 	directCopilotUsage?: {
 		readonly totalNanoAiu?: number;
 	};
+	/** Authoritative context-window occupancy reported by the provider for this turn. */
+	contextUsage?: {
+		readonly currentTokens: number;
+		readonly tokenLimit: number;
+		readonly messagesLength: number;
+		readonly conversationTokens?: number;
+		readonly systemTokens?: number;
+		readonly toolDefinitionsTokens?: number;
+	};
 	[key: string]: unknown;
 }
 
@@ -258,7 +267,29 @@ export function readUsageInfoMeta(usage: UsageInfo | undefined): UsageInfoMeta {
 			result.directCopilotUsage = { totalNanoAiu };
 		}
 	}
+	const contextUsage = readContextUsage(meta.contextUsage);
+	if (contextUsage) {
+		result.contextUsage = contextUsage;
+	}
 	return result;
+}
+
+function readContextUsage(value: unknown): UsageInfoMeta['contextUsage'] {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) {
+		return undefined;
+	}
+	const raw = value as Record<string, unknown>;
+	if (!isTokenCount(raw.currentTokens) || !isTokenCount(raw.tokenLimit) || raw.tokenLimit === 0) {
+		return undefined;
+	}
+	return {
+		currentTokens: raw.currentTokens,
+		tokenLimit: raw.tokenLimit,
+		messagesLength: isTokenCount(raw.messagesLength) ? raw.messagesLength : 0,
+		...(isTokenCount(raw.conversationTokens) ? { conversationTokens: raw.conversationTokens } : {}),
+		...(isTokenCount(raw.systemTokens) ? { systemTokens: raw.systemTokens } : {}),
+		...(isTokenCount(raw.toolDefinitionsTokens) ? { toolDefinitionsTokens: raw.toolDefinitionsTokens } : {}),
+	};
 }
 
 

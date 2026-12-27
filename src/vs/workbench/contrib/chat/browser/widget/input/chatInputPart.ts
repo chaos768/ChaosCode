@@ -176,7 +176,7 @@ import { isInlineAttachmentCandidate } from '../../../common/attachments/chatInl
 import { ChatDragAndDrop } from '../chatDragAndDrop.js';
 import { getChatPetStackPlatform, IChatPetPlatform } from '../chatPetWidget.js';
 import { ChatFollowups } from './chatFollowups.js';
-import { IChatInputNotificationContext, IChatInputNotificationService } from './chatInputNotificationService.js';
+import { ChatInputNotificationActionKind, ChatInputNotificationSeverity, IChatInputNotificationContext, IChatInputNotificationService } from './chatInputNotificationService.js';
 import { ChatGoalBannerWidget } from './chatGoalBannerWidget.js';
 import { ChatInputNotificationWidget, IChatInputNotificationModelSelection } from './chatInputNotificationWidget.js';
 import { ChatInputNoticeHost, ChatInputNoticeLane } from './chatInputNoticeHost.js';
@@ -198,6 +198,7 @@ import { createAgentPickerInAttachContext, IModePickerDelegate, ModePickerAction
 import { IPermissionPickerDelegate, PermissionPickerActionItem } from './permissionPickerActionItem.js';
 import { SessionTypePickerActionItem } from './sessionTargetPickerActionItem.js';
 import { ChatContextUsageWidget } from '../../widgetHosts/viewPane/chatContextUsageWidget.js';
+import { CHAT_CONTEXT_USAGE_CONTINUATION_NOTIFICATION_PERCENTAGE, CHAT_CONTEXT_USAGE_NOTIFICATION_ID_PREFIX, CONTINUE_IN_NEW_WINDOW_ACTION_ID } from '../../../common/chatContextUsage.js';
 import { Target } from '../../../common/promptSyntax/promptTypes.js';
 import { getAgentModelPolicyError, IAgentModelPreferences, resolveAgentModelPreference, resolveAgentModelPreferences, resolveAgentReasoningEffort } from '../../../common/promptSyntax/languageProviders/promptModelResolver.js';
 import { matchesSessionType } from '../../../common/promptSyntax/service/promptsService.js';
@@ -658,6 +659,8 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 	private contextUsageWidgetHome!: HTMLElement;
 	private inputEditorTrailingSpace = 0;
 	private readonly _contextUsageDisposables = this._register(new MutableDisposable<DisposableStore>());
+	private _contextUsageNotificationId: string | undefined;
+	private _contextUsageNotificationSession: URI | undefined;
 
 	get inputContainerElement(): HTMLElement | undefined {
 		return this.inputContainer;
@@ -1236,6 +1239,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 		@IActionWidgetService private readonly actionWidgetService: IActionWidgetService,
 	) {
 		super();
+		this._register(toDisposable(() => this._clearContextUsageNotification()));
 		// Registered before anything else here, so every listener below reads the models after the change.
 		// Vendors coming and going are caught by `getAllMergedModels` comparing the vendors it merged for.
 		this._register(Event.any<unknown>(
@@ -3716,12 +3720,20 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 		this._contextUsageDisposables.clear();
 
 		const model = this._widget?.viewModel?.model;
-		if (!model || !this.contextUsageWidget) {
+		const sessionResource = model?.sessionResource;
+		if (!sessionResource || (this._contextUsageNotificationSession && !isEqual(this._contextUsageNotificationSession, sessionResource))) {
+			this._clearContextUsageNotification();
+		}
+		this._contextUsageNotificationSession = sessionResource;
+		if (!model || !sessionResource || !this.contextUsageWidget) {
 			return;
 		}
 
 		const store = new DisposableStore();
 		this._contextUsageDisposables.value = store;
+		const syncContextUsageNotification = () => this._syncContextUsageNotification(sessionResource);
+		store.add(this.contextUsageWidget.onDidChangeData(syncContextUsageNotification));
+		store.add(this.contextUsageWidget.onDidChangeVisibility(syncContextUsageNotification));
 		let lastRequest = model.lastRequest;
 		const previousResponseListeners = store.add(new DisposableMap<string>());
 		const observePreviousResponse = (request: IChatRequestModel | undefined) => {
@@ -3774,6 +3786,48 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 
 		// Initial update
 		this.contextUsageWidget.update(model.lastRequest);
+		syncContextUsageNotification();
+	}
+
+	private _clearContextUsageNotification(): void {
+		if (this._contextUsageNotificationId) {
+			this.chatInputNotificationService.deleteNotification(this._contextUsageNotificationId);
+			this._contextUsageNotificationId = undefined;
+		}
+	}
+
+	private _syncContextUsageNotification(sessionResource: URI): void {
+		const widget = this.contextUsageWidget;
+		const data = widget?.isVisible.get() ? widget.currentData : undefined;
+		if (!data || data.totalContextWindow <= 0 || data.percentage < CHAT_CONTEXT_USAGE_CONTINUATION_NOTIFICATION_PERCENTAGE) {
+			this._clearContextUsageNotification();
+			return;
+		}
+
+		const notificationId = `${CHAT_CONTEXT_USAGE_NOTIFICATION_ID_PREFIX}${this.inputUri.toString()}:${sessionResource.toString()}`;
+		if (this._contextUsageNotificationId && this._contextUsageNotificationId !== notificationId) {
+			this.chatInputNotificationService.deleteNotification(this._contextUsageNotificationId);
+		}
+		this._contextUsageNotificationId = notificationId;
+
+		this.chatInputNotificationService.setNotification({
+			id: notificationId,
+			inputUri: this.inputUri,
+			telemetryId: 'chat.contextUsage.continuation',
+			severity: ChatInputNotificationSeverity.Warning,
+			message: localize('chat.contextUsage.continuation.message', "Context window is {0}% full", Math.round(data.percentage)),
+			description: localize('chat.contextUsage.continuation.description', "Continue this conversation in a new window to start with a fresh context window."),
+			actions: [{
+				kind: ChatInputNotificationActionKind.Command,
+				label: localize('chat.contextUsage.continuation.action', "Continue in New Window"),
+				commandId: CONTINUE_IN_NEW_WINDOW_ACTION_ID,
+				commandArgs: [sessionResource.toString()],
+				primary: true,
+			}],
+			dismissible: true,
+			autoDismissOnMessage: false,
+			sessionResources: [sessionResource],
+		}, { inPlace: true });
 	}
 
 	/** Refreshes controls after the incoming session's context keys have all been applied. */

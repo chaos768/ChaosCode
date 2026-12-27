@@ -43,7 +43,7 @@ export interface IAgentContextUsage {
 	readonly toolDefinitionsTokens?: number;
 }
 
-const vscodeUsageKeys = ['cost', 'autoModeResolved', 'modelRouted', 'modelRouterUnrouted', 'copilotUsage', 'quotaSnapshots', 'contextAttribution', 'turnTokenTotals', 'directTurnTokenTotals', 'directCopilotUsage', 'vscode.modelCall', LOCAL_MODEL_META_KEY] as const;
+const vscodeUsageKeys = ['cost', 'autoModeResolved', 'modelRouted', 'modelRouterUnrouted', 'copilotUsage', 'quotaSnapshots', 'contextAttribution', 'contextUsage', 'turnTokenTotals', 'directTurnTokenTotals', 'directCopilotUsage', 'vscode.modelCall', LOCAL_MODEL_META_KEY] as const;
 
 export function readUsageInfoMeta(usage: UsageInfo | undefined): UsageInfoMeta {
 	if (hasAgentMetadata(usage, vscodeUsageKeys)) {
@@ -54,5 +54,9 @@ export function readUsageInfoMeta(usage: UsageInfo | undefined): UsageInfoMeta {
 }
 
 export function readAgentContextUsage(session: Pick<SessionState, '_meta'>, usage: UsageInfo | undefined): IAgentContextUsage | undefined {
-	return hasAgentMetadata(usage, ['contextAttribution']) ? undefined : readCopilotContextUsage(session);
+	const contextUsage = readUsageInfoMeta(usage).contextUsage;
+	if (contextUsage) {
+		return contextUsage;
+	}
+	return hasAgentMetadata(usage, ['contextAttribution', 'contextUsage']) ? undefined : readCopilotContextUsage(session);
 }

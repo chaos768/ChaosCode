@@ -8,8 +8,8 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { URI } from '../../../../base/common/uri.js';
 import { NullLogService } from '../../../log/common/log.js';
-import { ResponsePartKind, ToolCallStatus, ToolResultContentType, TurnState } from '../../common/state/protocol/state.js';
-import { mapSessionMessagesToTurns, missingPromptPlaceholder, resolveForkAnchorUuid } from '../../node/claude/claudeReplayMapper.js';
+import { MessageKind, ResponsePartKind, ToolCallStatus, ToolResultContentType, TurnState } from '../../common/state/protocol/state.js';
+import { getClaudeContinuationTitle, hasCompactSummary, mapSessionMessagesToTurns, missingPromptPlaceholder, resolveForkAnchorUuid } from '../../node/claude/claudeReplayMapper.js';
 
 suite('claudeReplayMapper', () => {
 
@@ -241,6 +241,81 @@ suite('claudeReplayMapper', () => {
 		assert.strictEqual(sysParts.length, 1);
 	});
 
+	test('compact summary becomes a continuation marker instead of a user prompt', () => {
+		const summary = 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary body';
+		const messages: SessionMessage[] = [
+			makeSystem('b1', 'compact_boundary'),
+			{
+				type: 'user', uuid: 'c1', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				isCompactSummary: true, isVisibleInTranscriptOnly: true,
+				message: { role: 'user', content: summary },
+			} as SessionMessage,
+			makeAssistantText('a1', 'continued reply'),
+		];
+
+		assert.strictEqual(hasCompactSummary(messages), true);
+		const turns = mapSessionMessagesToTurns(messages, session, logService, {
+			sourceSession: 'claude:/source-session',
+			sourceChat: 'claude-chat:/source-chat',
+			sourceTitle: 'Original conversation',
+			reason: 'compaction',
+		});
+
+		assert.strictEqual(turns.length, 1);
+		assert.strictEqual(turns[0].id, 'c1');
+		assert.strictEqual(turns[0].message.text, '');
+		assert.strictEqual(turns[0].message.origin.kind, MessageKind.SystemNotification);
+		assert.deepStrictEqual(turns[0].message._meta, {
+			'vscode.chat.continuation': {
+				sourceSession: 'claude:/source-session',
+				sourceChat: 'claude-chat:/source-chat',
+				sourceTitle: 'Original conversation',
+				reason: 'compaction',
+			},
+		});
+		const markdown = turns[0].responseParts.find(part => part.kind === ResponsePartKind.Markdown);
+		assert.ok(markdown && markdown.kind === ResponsePartKind.Markdown);
+		assert.strictEqual(markdown.content, 'continued reply');
+	});
+
+	test('legacy compact summary without flags is detected by its fixed prefix', () => {
+		const summary = 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.';
+		const messages: SessionMessage[] = [
+			{
+				type: 'user', uuid: 'c1', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				message: { role: 'user', content: summary },
+			} as SessionMessage,
+			makeAssistantText('a1', 'continued reply'),
+		];
+
+		assert.strictEqual(hasCompactSummary(messages), true);
+		const turns = mapSessionMessagesToTurns(messages, session, logService, { sourceSession: 'claude:/source-session', reason: 'compaction' });
+		assert.strictEqual(turns.length, 1);
+		assert.strictEqual(turns[0].id, 'c1');
+		assert.strictEqual(turns[0].message.text, '');
+	});
+
+	test('compact summary ends the previous turn for fork anchors', () => {
+		const summary = 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.';
+		const messages: SessionMessage[] = [
+			makeUser('u1', 'first'),
+			makeAssistantText('a1', 'reply 1'),
+			{
+				type: 'user', uuid: 'c1', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				isCompactSummary: true, isVisibleInTranscriptOnly: true,
+				message: { role: 'user', content: summary },
+			} as SessionMessage,
+			makeAssistantText('a2', 'reply 2'),
+		];
+		assert.strictEqual(resolveForkAnchorUuid(messages, 'u1'), 'a1');
+	});
+
+	test('Claude continuation title prefers a custom title over the SDK summary', () => {
+		assert.strictEqual(getClaudeContinuationTitle({ customTitle: '  Named  ', summary: 'Generated' }), 'Named');
+		assert.strictEqual(getClaudeContinuationTitle({ customTitle: '   ', summary: '  Generated  ' }), 'Generated');
+		assert.strictEqual(getClaudeContinuationTitle(undefined), undefined);
+	});
+
 	test('Fixture 5: Task / Agent tool_use produces subagent marker', () => {
 		const messages: SessionMessage[] = [
 			makeUser('u1', 'spawn subagent'),
@@ -408,6 +483,40 @@ suite('claudeReplayMapper', () => {
 			'review this file',
 			'continue',
 			'<system-reminder>typed by the user</system-reminder>\nsecond genuine paragraph',
+		]);
+	});
+
+	test('drops task-notification synthetic user envelopes from replayed turns', () => {
+		const notification = '<task-notification><task-id>blrzmye4s</task-id><tool-use-id>call_00_ET_x</tool-use-id><status>stopped</status></task-notification>';
+		const messages: SessionMessage[] = [
+			makeUser('u1', 'first question'),
+			makeAssistantText('a1', 'first answer'),
+			{
+				type: 'user', uuid: 'tn1', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				message: { role: 'user', content: notification },
+			},
+			{
+				type: 'user', uuid: 'tn2', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				message: { role: 'user', content: [{ type: 'text', text: notification }] },
+			},
+			makeUser('u2', 'second question'),
+			makeAssistantText('a2', 'second answer'),
+			{
+				type: 'user', uuid: 'u3', session_id: 'sess-1', parent_tool_use_id: null, parent_agent_id: null,
+				message: { role: 'user', content: [
+					{ type: 'text', text: 'third question' },
+					{ type: 'text', text: notification },
+				] },
+			},
+			makeAssistantText('a3', 'third answer'),
+		];
+
+		const turns = mapSessionMessagesToTurns(messages, session, logService);
+
+		assert.deepStrictEqual(turns.map(turn => ({ id: turn.id, text: turn.message.text })), [
+			{ id: 'u1', text: 'first question' },
+			{ id: 'u2', text: 'second question' },
+			{ id: 'u3', text: 'third question' },
 		]);
 	});
 

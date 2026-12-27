@@ -54,6 +54,7 @@ import {
 	isTestResultOutputAttachment,
 } from '../../../../../../platform/agentHost/common/meta/testingAttachments.js';
 import { readAgentMessageDelegationMeta } from '../../../../../../platform/agentHost/common/meta/agentMessageDelegationMeta.js';
+import { readAgentMessageContinuationMeta } from '../../../../../../platform/agentHost/common/meta/agentMessageContinuationMeta.js';
 import { isAgentMergeMessage } from '../../../../../../platform/agentHost/common/meta/agentMergeMessageMeta.js';
 import { readArtifactIntegrationNotice, readArtifactIntegrationRequest } from '../../../../../../platform/agentHost/common/meta/agentHostArtifactIntegrationMeta.js';
 import { getReasoningEffortLabel } from '../../../../../../platform/agentHost/common/reasoningEffort.js';
@@ -1751,6 +1752,21 @@ export function messageToRequestSource(message: Message): ChatRequestSource | un
 }
 
 export function messageToRequestOrigin(backendSession: URI, message: Message, participantId: string, connectionAuthority?: string): IChatRequestOrigin | undefined {
+	const continuation = readAgentMessageContinuationMeta(message);
+	if (continuation) {
+		const sourceSession = URI.parse(continuation.sourceSession);
+		return {
+			kind: ChatRequestOriginKind.Continuation,
+			sourceSessionResource: URI.parse(buildOpenSessionLinkUri(
+				sourceSession,
+				continuation.sourceChat ? getAgentHostChatId(continuation.sourceChat) : undefined,
+				undefined,
+				connectionAuthority,
+			)),
+			...(continuation.sourceTitle ? { sourceTitle: continuation.sourceTitle } : {}),
+			...(continuation.reason ? { continuationReason: continuation.reason } : {}),
+		};
+	}
 	const delegation = readAgentMessageDelegationMeta(message);
 	if (!delegation) {
 		return undefined;

@@ -105,6 +105,19 @@ export class ChatRequestOriginPart extends Disposable {
 				);
 				break;
 			}
+			case ChatRequestOriginKind.Continuation: {
+				const sourceTitle = origin.sourceTitle?.trim();
+				const title = sourceTitle
+					? localize('chat.requestOrigin.continuation.titled', "Continued from {0}", sourceTitle)
+					: origin.continuationReason === 'compaction'
+						? localize('chat.requestOrigin.continuation.compaction', "Continued after context compaction")
+						: localize('chat.requestOrigin.continuation', "Continued from another chat");
+				const ariaLabel = sourceTitle
+					? localize('chat.requestOrigin.continuationAriaLabel.titled', "Continued from {0}. Select to open the source chat.", sourceTitle)
+					: localize('chat.requestOrigin.continuationAriaLabel', "Continued from another chat. Select to open the source chat.");
+				this._renderContent(title, undefined, ariaLabel, { icon: Codicon.history, delegation: false, continuation: true });
+				break;
+			}
 		}
 	}
 
@@ -177,15 +190,16 @@ export class ChatRequestOriginPart extends Disposable {
 		return quote || undefined;
 	}
 
-	private _renderContent(title: string, quote: string | undefined, ariaLabel?: string): void {
+	private _renderContent(title: string, quote: string | undefined, ariaLabel?: string, presentation?: { icon?: ThemeIcon; delegation?: boolean; continuation?: boolean }): void {
 		dom.clearNode(this.domNode);
 		this.domNode.classList.remove('hidden');
 		this.domNode.classList.toggle('has-no-quote', !quote);
-		this.domNode.classList.toggle('delegation', ariaLabel !== undefined);
+		this.domNode.classList.toggle('delegation', presentation?.delegation ?? ariaLabel !== undefined);
+		this.domNode.classList.toggle('continuation', presentation?.continuation === true);
 
 		const header = dom.$('.chat-request-origin-header');
 		const icon = dom.$('span.chat-request-origin-icon');
-		icon.classList.add(...ThemeIcon.asClassNameArray(Codicon.reply));
+		icon.classList.add(...ThemeIcon.asClassNameArray(presentation?.icon ?? Codicon.reply));
 		icon.setAttribute('aria-hidden', 'true');
 		const titleElement = dom.$('span.chat-request-origin-title');
 		titleElement.textContent = title;

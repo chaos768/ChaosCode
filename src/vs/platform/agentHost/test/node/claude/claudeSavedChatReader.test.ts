@@ -19,6 +19,7 @@ import { ILogService, NullLogService } from '../../../../log/common/log.js';
 import { buildNonPtyShellTerminalUri } from '../../../common/nonPtyShellTerminalUri.js';
 import { ISessionDataService } from '../../../common/sessionDataService.js';
 import { buildChatUri, ChatOriginKind, ResponsePartKind, ToolCallStatus, ToolResultContentType } from '../../../common/state/sessionState.js';
+import { MessageKind } from '../../../common/state/protocol/state.js';
 import { encodeProviderData } from '../../../node/agentChatBackings.js';
 import type { IAgentHostSavedChatReadContext } from '../../../node/agentHostSavedChatService.js';
 import { IClaudeAgentSdkService } from '../../../node/claude/claudeAgentSdkService.js';
@@ -106,6 +107,41 @@ suite('ClaudeSavedChatReader', () => {
 			turns: [{ id: 'user-1', prompt: 'Saved prompt', text: ['Saved response'] }],
 			calls: [['available'], ['messages', 'sdk-peer', { includeSystemMessages: true }]],
 		});
+	});
+
+	test('marks compacted transcripts as continuations with the resolved source title', async () => {
+		const { reader, sdk } = createReader();
+		sdk.info = { sessionId: 'sdk-peer', summary: 'Generated title', customTitle: 'Named title', firstPrompt: 'Earlier prompt', lastModified: 1 };
+		const summary = 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.';
+		sdk.messages = [
+			message('system', 'boundary', { subtype: 'compact_boundary' }),
+			{
+				...message('user', 'compact-1', summary),
+				isCompactSummary: true,
+				isVisibleInTranscriptOnly: true,
+			} as SessionMessage,
+			message('assistant', 'assistant-1', [{ type: 'text', text: 'Continued response' }]),
+		];
+		const turns = await reader.read(context(), CancellationToken.None);
+		assert.deepStrictEqual(turns.map(turn => ({
+			id: turn.id,
+			prompt: turn.message.text,
+			origin: turn.message.origin.kind,
+			meta: turn.message._meta,
+		})), [{
+			id: 'compact-1',
+			prompt: '',
+			origin: MessageKind.SystemNotification,
+			meta: {
+				'vscode.chat.continuation': {
+					sourceSession: session.toString(),
+					sourceChat: peer.toString(),
+					sourceTitle: 'Named title',
+					reason: 'compaction',
+				},
+			},
+		}]);
+		assert.deepStrictEqual(sdk.calls, [['available'], ['messages', 'sdk-peer', { includeSystemMessages: true }], ['info', 'sdk-peer']]);
 	});
 
 	test('does not download an unavailable SDK', async () => {

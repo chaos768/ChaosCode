@@ -857,6 +857,7 @@ suite('claudeMapSessionEvents — direct mapper tests', () => {
 						cacheReadTokens: 5,
 						model: 'claude-test',
 						_meta: {
+							contextUsage: { currentTokens: 51, tokenLimit: 200_000 },
 							turnTokenTotals: [{ model: 'claude-test', inputTokens: 12, cachedTokens: 5, outputTokens: 34 }],
 							directTurnTokenTotals: [{ model: 'claude-test', inputTokens: 12, cachedTokens: 5, outputTokens: 34 }],
 						},

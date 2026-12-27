@@ -23,6 +23,7 @@ import { AgentHostAutoReplyAnswer } from '../../../../../../platform/agentHost/c
 import type { ChatInputRequestWithPlanReview } from '../../../../../../platform/agentHost/common/agentHostPlanReview.js';
 import { isCopilotHydraFusionModelId } from '../../../../../../platform/agentHost/common/copilotCliConfig.js';
 import { toAgentMessageDelegationMeta } from '../../../../../../platform/agentHost/common/meta/agentMessageDelegationMeta.js';
+import { toAgentMessageContinuationMeta } from '../../../../../../platform/agentHost/common/meta/agentMessageContinuationMeta.js';
 import { ChatInputRequestPurpose, withChatInputRequestPurpose } from '../../../../../../platform/agentHost/common/meta/agentChatInputRequestMeta.js';
 import { toToolCallMeta } from '../../../../../../platform/agentHost/common/meta/agentToolCallMeta.js';
 import { compactContextAttribution } from '../../../../../../platform/agentHost/common/meta/agentUsageMeta.js';
@@ -1380,6 +1381,38 @@ suite('stateToProgressAdapter', () => {
 				modelId: undefined,
 				variableData: undefined,
 				isRequestHidden: true,
+			});
+		});
+
+		test('continued turn retains its source session link, title, and reason', () => {
+			const source = URI.parse('ahp-session:/source-session');
+			const sourceChat = 'ahp-chat://default/YWhwLXNlc3Npb246L3NvdXJjZS1zZXNzaW9u';
+			const turn = createTurn({
+				message: {
+					text: '',
+					origin: { kind: MessageKind.SystemNotification },
+					_meta: toAgentMessageContinuationMeta({
+						sourceSession: source.toString(),
+						sourceChat,
+						sourceTitle: 'Original conversation',
+						reason: 'compaction',
+					}),
+				},
+			});
+
+			const history = rawTurnsToHistory(URI.parse('ahp-session:/receiver'), [turn], 'agent-host-claude', 'local');
+			const request = history[0];
+			assert.deepStrictEqual({
+				isSystemInitiated: request.type === 'request' ? request.isSystemInitiated : undefined,
+				origin: request.type === 'request' ? request.origin : undefined,
+			}, {
+				isSystemInitiated: true,
+				origin: {
+					kind: ChatRequestOriginKind.Continuation,
+					sourceSessionResource: URI.parse(buildOpenSessionLinkUri(source, sourceChat, undefined, 'local')),
+					sourceTitle: 'Original conversation',
+					continuationReason: 'compaction',
+				},
 			});
 		});
 

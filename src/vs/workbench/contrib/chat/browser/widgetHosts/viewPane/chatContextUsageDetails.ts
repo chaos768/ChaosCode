@@ -16,6 +16,7 @@ import { IContextKeyService } from '../../../../../../platform/contextkey/common
 import { getActionBarActions } from '../../../../../../platform/actions/browser/menuEntryActionViewItem.js';
 import { formatCopilotCreditsLabel } from '../../../common/chatService/chatService.js';
 import type { IChatWidget } from '../../chat.js';
+import { CHAT_CONTEXT_USAGE_ERROR_PERCENTAGE, CHAT_CONTEXT_USAGE_WARNING_PERCENTAGE, CONTINUE_IN_NEW_WINDOW_ACTION_ID } from '../../../common/chatContextUsage.js';
 
 const $ = dom.$;
 
@@ -145,9 +146,9 @@ export class ChatContextUsageDetails extends Disposable {
 	}
 
 	private withActionContext(action: IAction): IAction {
-		// Only the workbench-owned compact action can receive the in-memory widget.
+		// Only workbench-owned context usage actions can receive the in-memory widget.
 		// Extension-contributed commands must stay argument-free because widgets are not serializable across the extension host boundary.
-		if (action.id !== COMPACT_AGENT_HOST_CONVERSATION_ACTION_ID) {
+		if (action.id !== COMPACT_AGENT_HOST_CONVERSATION_ACTION_ID && action.id !== CONTINUE_IN_NEW_WINDOW_ACTION_ID) {
 			return action;
 		}
 
@@ -199,9 +200,9 @@ export class ChatContextUsageDetails extends Disposable {
 
 		// Color classes based on actual usage percentage
 		this.quotaItem.classList.remove('warning', 'error');
-		if (percentage >= 90) {
+		if (percentage >= CHAT_CONTEXT_USAGE_ERROR_PERCENTAGE) {
 			this.quotaItem.classList.add('error');
-		} else if (percentage >= 75) {
+		} else if (percentage >= CHAT_CONTEXT_USAGE_WARNING_PERCENTAGE) {
 			this.quotaItem.classList.add('warning');
 		}
 
@@ -209,7 +210,7 @@ export class ChatContextUsageDetails extends Disposable {
 		this.renderTokenDetails(promptTokenDetails, percentage);
 
 		// Show/hide warning message
-		this.warningMessage.style.display = percentage >= 75 ? '' : 'none';
+		this.warningMessage.style.display = percentage >= CHAT_CONTEXT_USAGE_WARNING_PERCENTAGE ? '' : 'none';
 	}
 
 	private formatTokenCount(count: number, decimals: number): string {

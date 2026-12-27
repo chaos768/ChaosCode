@@ -124,6 +124,7 @@ import { ChatPullRequestContentPart } from './chatContentParts/chatPullRequestCo
 import { ChatQuotaExceededPart } from './chatContentParts/chatQuotaExceededPart.js';
 import { ChatCollapsibleListContentPart, ChatUsedReferencesListContentPart, CollapsibleListPool } from './chatContentParts/chatReferencesContentPart.js';
 import { ChatRequestOriginPart } from './chatContentParts/chatRequestOriginPart.js';
+import { ChatRequestOriginKind } from '../../common/chatRequestOrigin.js';
 import { ChatTaskContentPart } from './chatContentParts/chatTaskContentPart.js';
 import { ChatSystemNotificationContentPart } from './chatContentParts/chatSystemNotificationContentPart.js';
 import { hasPersistentChatResponseFooterAction } from './chatResponseFooterActions.js';
@@ -3906,7 +3907,19 @@ export class ChatListItemRenderer extends Disposable implements ITreeRenderer<Ch
 			return;
 		}
 
-		const label = stripSystemNotificationWrapper(element.systemInitiatedLabel ?? element.messageText);
+		if (element.origin) {
+			const requestOriginPart = this.instantiationService.createInstance(ChatRequestOriginPart, element.sessionResource, element.origin);
+			templateData.value.appendChild(requestOriginPart.domNode);
+			templateData.elementDisposables.add(requestOriginPart);
+		}
+
+		if (element.origin?.kind === ChatRequestOriginKind.Continuation && !element.systemInitiatedLabel) {
+			return;
+		}
+		const label = stripSystemNotificationWrapper(element.systemInitiatedLabel ?? element.messageText).trim();
+		if (!label) {
+			return;
+		}
 		const notificationPart = this.instantiationService.createInstance(
 			ChatSystemNotificationContentPart,
 			{ kind: 'systemNotification', content: new MarkdownString(label) },

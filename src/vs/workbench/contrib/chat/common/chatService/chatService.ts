@@ -17,6 +17,7 @@ import { language } from '../../../../../base/common/platform.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { hasKey } from '../../../../../base/common/types.js';
 import { URI, UriComponents } from '../../../../../base/common/uri.js';
+import type { IChatRequestOrigin } from '../chatRequestOrigin.js';
 import { IRange, Range } from '../../../../../editor/common/core/range.js';
 import { ISelection } from '../../../../../editor/common/core/selection.js';
 import { Command, Location, TextEdit } from '../../../../../editor/common/languages.js';
@@ -2198,6 +2199,8 @@ export interface IChatSendRequestOptions {
 	agentHostMessageOrigin?: MessageOrigin;
 	/** Provider-specific request metadata, separate from the prompt. */
 	metadata?: Record<string, unknown>;
+	/** Display origin of this request, such as a conversation continued from another chat. */
+	origin?: IChatRequestOrigin;
 
 	/** The target agent ID can be specified with this property instead of using @ in 'message' */
 	agentId?: string;

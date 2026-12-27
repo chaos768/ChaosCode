@@ -23,6 +23,7 @@ import { ChatConfiguration } from '../../../common/constants.js';
 import { IChatRequestModel, IChatResponseModel } from '../../../common/model/chatModel.js';
 import { getModelContextWindowTotal, ILanguageModelConfigurationSchema, ILanguageModelsService } from '../../../common/languageModels.js';
 import { ChatContextUsageDetails, IChatContextUsageData } from './chatContextUsageDetails.js';
+import { CHAT_CONTEXT_USAGE_ERROR_PERCENTAGE, CHAT_CONTEXT_USAGE_WARNING_PERCENTAGE } from '../../../common/chatContextUsage.js';
 import type { IChatWidget } from '../../chat.js';
 import { StandardKeyboardEvent } from '../../../../../../base/browser/keyboardEvent.js';
 import { KeyCode } from '../../../../../../base/common/keyCodes.js';
@@ -130,6 +131,9 @@ export class ChatContextUsageWidget extends Disposable {
 	private readonly _onDidChangeVisibility = this._register(new Emitter<void>());
 	readonly onDidChangeVisibility: Event<void> = this._onDidChangeVisibility.event;
 
+	private readonly _onDidChangeData = this._register(new Emitter<IChatContextUsageData | undefined>());
+	readonly onDidChangeData: Event<IChatContextUsageData | undefined> = this._onDidChangeData.event;
+
 	readonly domNode: HTMLElement;
 
 	private readonly progressIndicator: CircularProgressIndicator;
@@ -154,6 +158,8 @@ export class ChatContextUsageWidget extends Disposable {
 	private _chatWidget: IChatWidget | undefined;
 
 	private readonly _currentData = observableValueOpts<IChatContextUsageData | undefined>({ owner: this, equalsFn: isSameContextUsageData }, undefined);
+
+	get currentData(): IChatContextUsageData | undefined { return this._currentData.get(); }
 
 	private static readonly _OPENED_STORAGE_KEY = 'chat.contextUsage.hasBeenOpened';
 	private static readonly _HOVER_ID = 'chat.contextUsage';
@@ -302,7 +308,7 @@ export class ChatContextUsageWidget extends Disposable {
 
 		if (!lastRequest) {
 			// New/empty chat session clear everything
-			this._currentData.set(undefined, undefined);
+			this._updateCurrentData(undefined);
 			this.hide();
 			return;
 		}
@@ -446,11 +452,19 @@ export class ChatContextUsageWidget extends Disposable {
 		this.show();
 	}
 
-	private render(data: IChatContextUsageData): void {
+	private _updateCurrentData(data: IChatContextUsageData | undefined): boolean {
 		if (isSameContextUsageData(this._currentData.get(), data)) {
-			return;
+			return false;
 		}
 		this._currentData.set(data, undefined);
+		this._onDidChangeData.fire(data);
+		return true;
+	}
+
+	private render(data: IChatContextUsageData): void {
+		if (!this._updateCurrentData(data)) {
+			return;
+		}
 
 		// Pie chart shows actual usage percentage only
 		this.progressIndicator.setProgress(data.percentage);
@@ -462,9 +476,9 @@ export class ChatContextUsageWidget extends Disposable {
 
 		// Color based on actual usage percentage
 		this.domNode.classList.remove('warning', 'error');
-		if (data.percentage >= 90) {
+		if (data.percentage >= CHAT_CONTEXT_USAGE_ERROR_PERCENTAGE) {
 			this.domNode.classList.add('error');
-		} else if (data.percentage >= 75) {
+		} else if (data.percentage >= CHAT_CONTEXT_USAGE_WARNING_PERCENTAGE) {
 			this.domNode.classList.add('warning');
 		}
 	}
