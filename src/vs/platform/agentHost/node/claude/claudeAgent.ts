@@ -61,7 +61,7 @@ import { handleCanUseTool } from './claudeCanUseTool.js';
 import { handleElicitation } from './claudeElicitationBridge.js';
 import type { IAgentServerToolHost } from '../../common/agentServerTools.js';
 import { createPricingMetaFromBilling, normalizeCAPIBilling } from '../../common/meta/agentModelMeta.js';
-import { tryParseClaudeModelId } from './claudeModelId.js';
+import { toSdkModelId, tryParseClaudeModelId } from './claudeModelId.js';
 import { resolvePromptToContentBlocks } from './claudePromptResolver.js';
 import { IClaudeProxyHandle, IClaudeProxyService, type ClaudeTransport } from './claudeProxyService.js';
 import { readClaudePermissionMode } from './claudeSessionPermissionMode.js';
@@ -1708,7 +1708,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 			sourceSession: fork.source.toString(),
 			sourceChat: fork.source.toString(),
 			reason: 'compaction',
-		}));
+		}), model => this._resolveReplayContextWindow(model));
 		return { sessionId, inheritedTurnId: inheritedTurns.at(-1)?.id };
 	}
 
@@ -2174,6 +2174,21 @@ export class ClaudeAgent extends Disposable implements IAgent {
 		}
 	}
 
+	/**
+	 * Resolves the context window for a transcript-replayed model from the
+	 * model catalog when the catalog reports one. Replay turns fall back to
+	 * the CLI default otherwise.
+	 */
+	private _resolveReplayContextWindow(modelId: string | undefined): number | undefined {
+		if (!modelId) {
+			return undefined;
+		}
+		const normalized = toSdkModelId(modelId);
+		const model = this._models.get().find(candidate => candidate.id === modelId || toSdkModelId(candidate.id) === normalized);
+		const contextWindow = model?.maxContextWindow;
+		return typeof contextWindow === 'number' && Number.isFinite(contextWindow) && contextWindow > 0 ? contextWindow : undefined;
+	}
+
 	private async _reconstructTurns(sdkSessionId: string, routingUri: URI, subagents: SubagentRegistry | undefined, continuation?: IClaudeReplayContinuationSource): Promise<readonly Turn[]> {
 		let messages;
 		try {
@@ -2185,7 +2200,7 @@ export class ClaudeAgent extends Disposable implements IAgent {
 		const resolvedContinuation = await this._resolveContinuationSource(sdkSessionId, messages, continuation);
 		let turns: readonly Turn[];
 		try {
-			turns = mapSessionMessagesToTurns(messages, routingUri, this._logService, resolvedContinuation);
+			turns = mapSessionMessagesToTurns(messages, routingUri, this._logService, resolvedContinuation, model => this._resolveReplayContextWindow(model));
 		} catch (err) {
 			// Defensive boundary: a single malformed SDK message must not
 			// blow up the entire transcript read.

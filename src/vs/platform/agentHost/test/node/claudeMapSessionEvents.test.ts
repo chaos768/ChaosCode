@@ -867,7 +867,60 @@ suite('claudeMapSessionEvents — direct mapper tests', () => {
 		]);
 	});
 
-	test('result success does not derive credits from total_cost_usd', () => {
+	test('result success uses the last top-level assistant usage for context occupancy instead of the aggregate result usage', () => {
+		const state = new ClaudeMapperState();
+		const assistant = makeAssistantMessage(SESSION_ID, [{ type: 'text', text: 'final answer', citations: null }]);
+		assistant.message.model = 'deepseek-flash';
+		assistant.message.usage = {
+			...assistant.message.usage,
+			input_tokens: 961,
+			output_tokens: 547,
+			cache_creation_input_tokens: 0,
+			cache_read_input_tokens: 73088,
+		};
+		mapSDKMessageToAgentSignals(assistant, SESSION, TURN_ID, state, new NullLogService(), r());
+
+		const result = makeResultSuccess(SESSION_ID);
+		result.usage.input_tokens = 878823;
+		result.usage.output_tokens = 46546;
+		result.usage.cache_read_input_tokens = 46546064;
+		result.modelUsage = {
+			'deepseek-flash': {
+				inputTokens: 878823,
+				outputTokens: 46546,
+				cacheReadInputTokens: 46546064,
+				cacheCreationInputTokens: 0,
+				webSearchRequests: 0,
+				costUSD: 0,
+				contextWindow: 200_000,
+				maxOutputTokens: 8192,
+			},
+		};
+
+		const signals = mapSDKMessageToAgentSignals(result, SESSION, TURN_ID, state, new NullLogService(), r());
+
+		assert.deepStrictEqual(signals, [{
+			kind: 'action',
+			resource: SESSION,
+			action: {
+				type: ActionType.ChatUsage,
+				turnId: TURN_ID,
+				usage: {
+					inputTokens: 961,
+					outputTokens: 547,
+					cacheReadTokens: 73088,
+					model: 'deepseek-flash',
+					_meta: {
+						contextUsage: { currentTokens: 74596, tokenLimit: 200_000 },
+						turnTokenTotals: [{ model: 'deepseek-flash', inputTokens: 878823, cachedTokens: 46546064, outputTokens: 46546 }],
+						directTurnTokenTotals: [{ model: 'deepseek-flash', inputTokens: 878823, cachedTokens: 46546064, outputTokens: 46546 }],
+					},
+				},
+			},
+		}]);
+	});
+
+		test('result success does not derive credits from total_cost_usd', () => {
 		// Per-turn credits come from CAPI `copilot_usage` via the proxy, not
 		// from the SDK's Anthropic-list-price `total_cost_usd`. The mapper
 		// must never attach a `_meta.cost` (it would mislabel USD as credits).

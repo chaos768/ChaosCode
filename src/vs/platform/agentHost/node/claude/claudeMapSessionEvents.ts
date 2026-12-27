@@ -18,6 +18,7 @@ import { claudeToolDenialCode } from './claudeToolDenial.js';
 import { ClaudeToolCallRegistry } from './claudeToolCallRegistry.js';
 import { ToolCallConfirmationReason, ToolCallContributorKind, type StringOrMarkdown } from '../../common/state/protocol/state.js';
 import type { SessionClientToolsModel } from './clientTools/claudeSessionClientToolsModel.js';
+import { readClaudeApiUsage, toClaudeContextUsage, type IClaudeApiUsage } from './claudeContextUsage.js';
 
 /**
  * Cross-call state for {@link mapSDKMessageToAgentSignals}. One instance
@@ -58,6 +59,13 @@ export class ClaudeMapperState {
 	 */
 	readonly toolCalls = new ClaudeToolCallRegistry();
 	private _currentMessageId: string | undefined;
+	/**
+	 * Usage of the most recent top-level API response in the current turn.
+	 * Anthropic's result envelope aggregates every model call in the turn
+	 * (tool round-trips and subagents included), so context-window occupancy
+	 * must come from the last top-level assistant message instead.
+	 */
+	private _lastAssistantUsage: IClaudeApiUsage | undefined;
 
 	/**
 	 * Phase 8 — file-edit content pre-staged by
@@ -89,6 +97,18 @@ export class ClaudeMapperState {
 
 	getCurrentMessageId(): string | undefined {
 		return this._currentMessageId;
+	}
+
+	/** Record the usage of the latest top-level assistant response in this turn. */
+	recordAssistantUsage(usage: IClaudeApiUsage): void {
+		this._lastAssistantUsage = usage;
+	}
+
+	/** Consume the last top-level assistant usage recorded for this turn. */
+	takeAssistantUsage(): IClaudeApiUsage | undefined {
+		const usage = this._lastAssistantUsage;
+		this._lastAssistantUsage = undefined;
+		return usage;
 	}
 
 	/**
@@ -335,6 +355,12 @@ function mapAssistantCanonical(
 	};
 	const completedSignals = message.aborted ? [] : [completedSignal];
 	if (parentToolUseId === null) {
+		if (!message.aborted) {
+			const usage = readClaudeApiUsage(message.message.model, message.message.usage);
+			if (usage) {
+				state.recordAssistantUsage(usage);
+			}
+		}
 		const top: AgentSignal[] = [...completedSignals];
 		for (const block of message.message.content) {
 			if (block.type !== 'tool_use' || !SUBAGENT_SPAWNING_TOOL_NAMES.has(block.name)) {
@@ -479,20 +505,26 @@ function mapResult(
 	logService: ILogService,
 	registry: SubagentRegistry,
 ): AgentSignal[] {
+	const lastAssistantUsage = state.takeAssistantUsage();
 	const signals: AgentSignal[] = [];
 	if (message.subtype === 'success') {
 		// `modelUsage` is keyed by model name; pick the first key as the
-		// reported model. Phase 6 turns are single-model; multi-model
+		// reported model fallback. Phase 6 turns are single-model; multi-model
 		// attribution is a Phase 7+ concern.
 		const modelKey = Object.keys(message.modelUsage)[0];
-		const cacheCreationInputTokens = typeof message.usage.cache_creation_input_tokens === 'number' ? message.usage.cache_creation_input_tokens : 0;
-		const contextWindow = modelKey ? message.modelUsage[modelKey]?.contextWindow : undefined;
-		// Anthropic reports cache reads/writes separately from `input_tokens`, so
-		// the context-window occupancy is the sum of all four token buckets.
-		const contextUsage = modelKey && typeof contextWindow === 'number' && Number.isFinite(contextWindow) && contextWindow > 0 ? {
-			currentTokens: message.usage.input_tokens + cacheCreationInputTokens + message.usage.cache_read_input_tokens + message.usage.output_tokens,
-			tokenLimit: contextWindow,
-		} : undefined;
+		const fallbackUsage: IClaudeApiUsage = {
+			inputTokens: message.usage.input_tokens,
+			outputTokens: message.usage.output_tokens,
+			cacheCreationInputTokens: typeof message.usage.cache_creation_input_tokens === 'number' ? message.usage.cache_creation_input_tokens : 0,
+			cacheReadInputTokens: message.usage.cache_read_input_tokens,
+		};
+		// `result.usage` aggregates every API call in the turn (tool
+		// round-trips included), so it does not describe the current context
+		// window. Prefer the last top-level assistant response and fall back
+		// to the aggregate only when no assistant message was observed.
+		const turnUsage = lastAssistantUsage ?? fallbackUsage;
+		const reportedModel = turnUsage.model ?? modelKey;
+		const contextUsage = toClaudeContextUsage(turnUsage, resolveContextWindow(message.modelUsage, reportedModel, modelKey));
 		// Per-turn credits are deliberately NOT derived from
 		// `total_cost_usd`: that is the SDK's Anthropic-list-price USD
 		// estimate, not what CAPI actually bills. Real Copilot credits come
@@ -506,21 +538,21 @@ function mapResult(
 				type: ActionType.ChatUsage,
 				turnId,
 				usage: {
-					inputTokens: message.usage.input_tokens,
-					outputTokens: message.usage.output_tokens,
-					cacheReadTokens: message.usage.cache_read_input_tokens,
-					...(modelKey ? { model: modelKey } : {}),
-					...((modelKey || contextUsage) ? {
+					inputTokens: turnUsage.inputTokens,
+					outputTokens: turnUsage.outputTokens,
+					cacheReadTokens: turnUsage.cacheReadInputTokens,
+					...(reportedModel ? { model: reportedModel } : {}),
+					...((reportedModel || contextUsage) ? {
 						_meta: {
-							...(modelKey ? {
+							...(reportedModel ? {
 								turnTokenTotals: [{
-									model: modelKey,
+									model: reportedModel,
 									inputTokens: message.usage.input_tokens,
 									cachedTokens: message.usage.cache_read_input_tokens,
 									outputTokens: message.usage.output_tokens,
 								}],
 								directTurnTokenTotals: [{
-									model: modelKey,
+									model: reportedModel,
 									inputTokens: message.usage.input_tokens,
 									cachedTokens: message.usage.cache_read_input_tokens,
 									outputTokens: message.usage.output_tokens,
@@ -569,6 +601,30 @@ function mapResult(
 		logService.warn(`[claudeMapSessionEvents] turn ended with pending subagent-spawning tool_use ${orphan.toolUseId} (agentId=${orphan.agentId ?? '<unresolved>'}); dropping cross-message state`);
 	}
 	return signals;
+}
+
+/**
+ * Resolves the context window for the turn's model from the SDK's
+ * `modelUsage` map, trying the reported model first and then any entry with a
+ * usable window as a fallback.
+ */
+function resolveContextWindow(
+	modelUsage: Extract<SDKMessage, { type: 'result' }>['modelUsage'],
+	...modelNames: (string | undefined)[]
+): number | undefined {
+	const seen = new Set<string>();
+	const candidates = [...modelNames, ...Object.keys(modelUsage)];
+	for (const modelName of candidates) {
+		if (!modelName || seen.has(modelName)) {
+			continue;
+		}
+		seen.add(modelName);
+		const contextWindow = modelUsage[modelName]?.contextWindow;
+		if (typeof contextWindow === 'number' && Number.isFinite(contextWindow) && contextWindow > 0) {
+			return contextWindow;
+		}
+	}
+	return undefined;
 }
 
 /**

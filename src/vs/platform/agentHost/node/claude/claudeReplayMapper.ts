@@ -29,6 +29,7 @@ import { toAgentMessageContinuationMeta } from '../../common/meta/agentMessageCo
 import { formatGenericToolInput } from '../../common/streamingToolCallDisplay.js';
 import { buildClaudeToolMeta, getClaudeInvocationMessage, getClaudePastTenseMessage, getClaudeToolDisplayName, getClaudeToolInputString } from './claudeToolDisplay.js';
 import { hasClientToolNamePrefix, stripClientToolNamePrefix } from './clientTools/claudeClientToolMcpServer.js';
+import { DEFAULT_CLAUDE_CONTEXT_WINDOW_TOKENS, readClaudeApiUsage, toClaudeContextUsage, type IClaudeApiUsage } from './claudeContextUsage.js';
 
 /**
  * Phase 13 — replay mapper. Reduces a flat `SessionMessage[]` (the SDK's
@@ -59,8 +60,9 @@ export function mapSessionMessagesToTurns(
 	session: URI,
 	logService: ILogService,
 	continuation?: IClaudeReplayContinuationSource,
+	resolveContextWindow?: (modelId: string | undefined) => number | undefined,
 ): readonly Turn[] {
-	const builder = new ReplayBuilder(session, logService, continuation);
+	const builder = new ReplayBuilder(session, logService, continuation, resolveContextWindow);
 	for (const msg of messages) {
 		const parsed = parseSessionMessage(msg);
 		if (parsed === undefined) {
@@ -167,7 +169,7 @@ type ParsedSessionMessage =
 	| { readonly kind: 'user-text'; readonly uuid: string; readonly text: string; readonly timestamp?: string }
 	| { readonly kind: 'compact-summary'; readonly uuid: string; readonly timestamp?: string }
 	| { readonly kind: 'user-tool-results'; readonly uuid: string; readonly results: readonly UserToolResultBlock[]; readonly timestamp?: string }
-	| { readonly kind: 'assistant'; readonly uuid: string; readonly blocks: readonly AssistantBlock[]; readonly isInner: boolean; readonly timestamp?: string }
+	| { readonly kind: 'assistant'; readonly uuid: string; readonly blocks: readonly AssistantBlock[]; readonly isInner: boolean; readonly usage?: IClaudeApiUsage; readonly timestamp?: string }
 	| { readonly kind: 'system-notification'; readonly uuid: string; readonly subtype: string; readonly text: string; readonly timestamp?: string };
 
 function parseSessionMessage(msg: SessionMessage): ParsedSessionMessage | undefined {
@@ -234,7 +236,16 @@ function parseAssistantMessage(msg: SessionMessage, timestamp: string | undefine
 	// `parent_tool_use_id` on every envelope and have no synthetic spawning
 	// user prompt, so they legitimately open with an assistant message —
 	// `isInner` lets the builder synthesize a turn instead of dropping it.
-	return { kind: 'assistant', uuid: msg.uuid, blocks, isInner: msg.parent_tool_use_id !== null, timestamp };
+	const raw = msg.message as { model?: unknown; usage?: unknown };
+	const usage = readClaudeApiUsage(raw.model, raw.usage);
+	return {
+		kind: 'assistant',
+		uuid: msg.uuid,
+		blocks,
+		isInner: msg.parent_tool_use_id !== null,
+		...(usage ? { usage } : {}),
+		timestamp,
+	};
 }
 
 function parseSystemMessage(msg: SessionMessage, timestamp: string | undefined): ParsedSessionMessage | undefined {
@@ -365,6 +376,8 @@ interface InProgressTurn {
 	 * `tool_result` fills it in. Keyed by `tool_use_id`.
 	 */
 	readonly toolCallParts: Map<string, ToolCallResponsePart>;
+	/** Usage of the most recent assistant API response in this turn. */
+	lastUsage?: IClaudeApiUsage;
 }
 
 class ReplayBuilder {
@@ -392,6 +405,7 @@ class ReplayBuilder {
 		private readonly _session: URI,
 		private readonly _logService: ILogService,
 		private readonly _continuation?: IClaudeReplayContinuationSource,
+		private readonly _resolveContextWindow?: (modelId: string | undefined) => number | undefined,
 	) { }
 
 	consume(msg: ParsedSessionMessage): void {
@@ -513,6 +527,9 @@ class ReplayBuilder {
 				this._openToolUse(block.id, stripClientToolNamePrefix(block.name), block.input, hasClientToolNamePrefix(block.name));
 			}
 			// Other block types (server_tool_use, etc.) are dropped silently per M7.
+		}
+		if (msg.usage) {
+			this._active.lastUsage = msg.usage;
 		}
 		if (msg.timestamp) {
 			this._active.lastResponseAt = msg.timestamp;
@@ -639,12 +656,39 @@ class ReplayBuilder {
 			duration,
 			message: a.message ?? { text: a.userText, origin: { kind: MessageKind.User } },
 			responseParts: a.responseParts,
-			usage: undefined,
+			usage: buildReplayTurnUsage(a.lastUsage, this._resolveContextWindow),
 			state,
 		};
 		this._turns.push(turn);
 		this._active = undefined;
 	}
+}
+
+// #endregion
+
+// #region Helpers — replay usage projection
+
+/**
+ * Projects the turn's last assistant API usage into the protocol {@link UsageInfo}.
+ * The transcript has no `modelUsage` map, so the context window comes from the
+ * supplied resolver when available and otherwise falls back to the CLI default.
+ */
+function buildReplayTurnUsage(usage: IClaudeApiUsage | undefined, resolveContextWindow: ((modelId: string | undefined) => number | undefined) | undefined): Turn['usage'] {
+	if (!usage) {
+		return undefined;
+	}
+	const resolvedLimit = resolveContextWindow?.(usage.model);
+	const tokenLimit = typeof resolvedLimit === 'number' && Number.isFinite(resolvedLimit) && resolvedLimit > 0
+		? resolvedLimit
+		: DEFAULT_CLAUDE_CONTEXT_WINDOW_TOKENS;
+	const contextUsage = toClaudeContextUsage(usage, tokenLimit);
+	return {
+		inputTokens: usage.inputTokens,
+		outputTokens: usage.outputTokens,
+		cacheReadTokens: usage.cacheReadInputTokens,
+		...(usage.model ? { model: usage.model } : {}),
+		...(contextUsage ? { _meta: { contextUsage } } : {}),
+	};
 }
 
 // #endregion

@@ -43,6 +43,17 @@ suite('claudeReplayMapper', () => {
 		};
 	}
 
+	function makeAssistantTextWithUsage(uuid: string, text: string, model: string, usage: { input_tokens: number; output_tokens: number; cache_creation_input_tokens: number; cache_read_input_tokens: number }): TimestampedSessionMessage {
+		return {
+			type: 'assistant',
+			uuid,
+			session_id: 'sess-1',
+			parent_tool_use_id: null,
+			parent_agent_id: null,
+			message: { id: `msg_${uuid}`, role: 'assistant', model, content: [{ type: 'text', text }], usage },
+		};
+	}
+
 	function makeAssistantToolUse(uuid: string, toolUseId: string, name: string, input: unknown = {}, timestamp?: string): TimestampedSessionMessage {
 		return {
 			type: 'assistant',
@@ -106,7 +117,31 @@ suite('claudeReplayMapper', () => {
 		}
 	});
 
-	test('restores turn timing from persisted message timestamps', () => {
+	test('restores usage and context occupancy from the last assistant message', () => {
+		const messages: SessionMessage[] = [
+			makeUser('u1', 'hello'),
+			makeAssistantTextWithUsage('a1', 'first', 'deepseek-flash', { input_tokens: 100, output_tokens: 20, cache_creation_input_tokens: 5, cache_read_input_tokens: 50 }),
+			makeAssistantTextWithUsage('a2', 'second', 'deepseek-flash', { input_tokens: 961, output_tokens: 547, cache_creation_input_tokens: 0, cache_read_input_tokens: 73088 }),
+		];
+
+		const turns = mapSessionMessagesToTurns(messages, session, logService);
+
+		assert.strictEqual(turns.length, 1);
+		assert.deepStrictEqual(turns[0].usage, {
+			inputTokens: 961,
+			outputTokens: 547,
+			cacheReadTokens: 73088,
+			model: 'deepseek-flash',
+			_meta: {
+				contextUsage: { currentTokens: 74596, tokenLimit: 200_000 },
+			},
+		});
+
+		const resolvedTurns = mapSessionMessagesToTurns(messages, session, logService, undefined, () => 1_000_000);
+		assert.deepStrictEqual(resolvedTurns[0].usage?._meta?.contextUsage, { currentTokens: 74596, tokenLimit: 1_000_000 });
+	});
+
+		test('restores turn timing from persisted message timestamps', () => {
 		const messages: SessionMessage[] = [
 			makeUser('u1', 'hello', '2026-07-09T18:00:00.000Z'),
 			makeAssistantText('a1', 'world', '2026-07-09T18:00:02.500Z'),
