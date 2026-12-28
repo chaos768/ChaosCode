@@ -11,3 +11,31 @@
 	background-position: center center;
 	background-repeat: no-repeat;
 }
+
+/*
+ * 背景图叠加层位于工作台之上时，编辑器 Webview 也会被背景图混合（视频画面会透出背景图）。
+ * 仅当打开播放器等编辑器 Webview（排除侧边栏 webviewView）时，将工作台移出层叠上下文，
+ * 并把编辑器 Webview 覆盖层抬到背景图之上，同时保持侧边栏页原有的层叠关系不变。
+ */
+body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench {
+	z-index: auto;
+}
+
+body:has(> .workbench-background-image-layer[style*="background-image"]) .monaco-workbench > div:has(> .webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) {
+	z-index: 4;
+}
+
+/* 播放页打开时工作台不再形成层叠上下文，保持侧边栏 Webview 仍在背景图之下，避免侧边栏底色变化 */
+body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench .webview-overlay-content:has(> iframe.webview[src*="purpose=webviewView"]) {
+	z-index: 1 !important;
+}
+
+/* 工作台主体重新形成层叠上下文，避免侧边栏粘性标题等高层叠元素盖住背景图而出现黑底 */
+body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench > .monaco-grid-view {
+	z-index: 1;
+}
+
+/* 侧边栏 Webview 覆盖层父容器需高于工作台主体，但仍位于背景图之下，避免播放页打开时侧边栏内容被遮挡 */
+body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench > div:has(> .webview-overlay-content > iframe.webview[src*="purpose=webviewView"]) {
+	z-index: 1;
+}
