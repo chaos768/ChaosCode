@@ -39,3 +39,13 @@ body:has(> .workbench-background-image-layer[style*="background-image"]):has(.we
 body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench > div:has(> .webview-overlay-content > iframe.webview[src*="purpose=webviewView"]) {
 	z-index: 1;
 }
+
+/* 播放器打开时设置页仍需透出背景图：模态编辑器打开期间临时降低模态层与编辑器 Webview 的层级，
+ * 让背景图叠加层继续覆盖在设置页与编辑器 Webview 之上；关闭设置页后播放器恢复位于背景图之上。 */
+body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])):has(.monaco-modal-editor-block) .monaco-workbench > .monaco-modal-editor-block {
+	z-index: 1;
+}
+
+body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])):has(.monaco-modal-editor-block) .monaco-workbench > div:has(> .webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) {
+	z-index: 1;
+}
