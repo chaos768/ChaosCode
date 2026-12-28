@@ -8,7 +8,7 @@ import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { IObservable, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { IChatEditingSession } from '../../../common/editing/chatEditingService.js';
-import { IChatChangeEvent, IChatModel, IChatPendingRequest, IChatRequestModel, IChatRequestNeedsInputInfo, IChatSessionCost, IExportableChatData, IExportableRepoData, IInputModel, ISerializableChatData } from '../../../common/model/chatModel.js';
+import { IChatChangeEvent, IChatModel, IChatPendingRequest, IChatPendingRequestOptions, IChatRequestModel, IChatRequestNeedsInputInfo, IChatSessionCost, IExportableChatData, IExportableRepoData, IInputModel, ISerializableChatData } from '../../../common/model/chatModel.js';
 import { ChatAgentLocation } from '../../../common/constants.js';
 import { IChatSessionTiming } from '../../../common/chatService/chatService.js';
 
@@ -80,6 +80,13 @@ export class MockChatModel extends Disposable implements IChatModel {
 	getPendingRequests(): readonly IChatPendingRequest[] { return []; }
 	readonly pendingRequestHandoffs = observableValue<readonly IChatRequestModel[]>(this, []);
 	setPendingRequestHandoffs(requests: readonly IChatRequestModel[]): void { this.pendingRequestHandoffs.set(requests, undefined); }
+	pendingRequestOptions: IChatPendingRequestOptions | undefined;
+	setPendingRequestOptions(options: IChatPendingRequestOptions | undefined): void { this.pendingRequestOptions = options; }
+	takePendingRequestOptions(): IChatPendingRequestOptions | undefined {
+		const options = this.pendingRequestOptions;
+		this.pendingRequestOptions = undefined;
+		return options;
+	}
 	toExport(): IExportableChatData {
 		return {
 			initialLocation: this.initialLocation,

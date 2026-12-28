@@ -37,6 +37,7 @@ import { ChatModel, ChatRequestModel, ChatRequestRemovalReason, ChatResponseMode
 import { ChatElicitationRequestPart } from '../../../common/model/chatProgressTypes/chatElicitationRequestPart.js';
 import { ChatToolInvocation } from '../../../common/model/chatProgressTypes/chatToolInvocation.js';
 import { ChatSessionOperationLog } from '../../../common/model/chatSessionOperationLog.js';
+import { ChatRequestOriginKind } from '../../../common/chatRequestOrigin.js';
 import { ChatRequestTextPart } from '../../../common/requestParser/chatParserTypes.js';
 import { ChatRequestQueueKind, ChatResponseClearToPreviousToolInvocationReason, ElicitationState, IChatConfirmation, IChatMcpAuthenticationRequired, IChatMcpAuthenticationRequiredServer, IChatPlanReview, IChatQuestionCarousel, IChatService, IChatTask, IChatTerminalToolInvocationData, IChatToolInvocation, IChatToolInvocationSerialized, ResponseModelState, ToolConfirmKind } from '../../../common/chatService/chatService.js';
 import { IToolResult, ToolDataSource } from '../../../common/tools/languageModelToolsService.js';
@@ -3520,6 +3521,26 @@ suite('ChatModel - Pending Requests', () => {
 
 		assert.strictEqual(pending.sendOptions.agentId, 'test-agent');
 		assert.strictEqual(pending.sendOptions.attempt, 3);
+	});
+
+	test('pending request options are consumed once', () => {
+		const model = createModel();
+		const options = {
+			metadata: { 'vscode.chat.continuation': { sourceSession: 'claude:/source', reason: 'handoff' } },
+			origin: {
+				kind: ChatRequestOriginKind.Continuation,
+				sourceSessionResource: URI.parse('claude:/source'),
+				continuationReason: 'handoff' as const,
+			},
+		};
+
+		model.setPendingRequestOptions(options);
+		assert.strictEqual(model.takePendingRequestOptions(), options);
+		assert.strictEqual(model.takePendingRequestOptions(), undefined);
+
+		model.setPendingRequestOptions(options);
+		model.setPendingRequestOptions(undefined);
+		assert.strictEqual(model.takePendingRequestOptions(), undefined);
 	});
 
 	test('pending requests restore instruction context', () => {

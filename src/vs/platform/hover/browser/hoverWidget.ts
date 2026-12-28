@@ -40,6 +40,7 @@ const enum Constants {
 	PointerSize = 3,
 	HoverBorderWidth = 2,
 	HoverWindowEdgeMargin = 2,
+	OverlayPointerPadding = 3,
 }
 
 export class HoverWidget extends Widget implements IHoverWidget {
@@ -71,6 +72,9 @@ export class HoverWidget extends Widget implements IHoverWidget {
 	private _maxHeightRatioRelativeToWindow: number = 0.5;
 	private _mouseTracker: CompositeMouseTracker | undefined;
 	private _overlayHosted: boolean = false;
+	private _overlayPointerInside: boolean = false;
+	private readonly _overlayPointerListeners = this._register(new DisposableStore());
+	private readonly _overlayHoverTracker: CompositeMouseTracker;
 	private readonly _hoverWindowBlurListener = this._register(new MutableDisposable<IDisposable>());
 
 	private get _targetWindow(): Window {
@@ -110,6 +114,48 @@ export class HoverWidget extends Widget implements IHoverWidget {
 			}
 			this.dispose();
 		}, 25);
+	}
+
+	/**
+	 * The native overlay window is not always active, so DOM hover state and
+	 * mouse enter/leave events on the hover container are unreliable. Track the
+	 * pointer against the container geometry instead.
+	 */
+	private _attachOverlayPointerTracking(hoverWindow: Window): void {
+		this._detachOverlayPointerTracking();
+		const update = (e: MouseEvent) => {
+			this._setOverlayPointerInside(this._isPointInsideOverlayHover(e.clientX, e.clientY));
+		};
+		const clear = () => this._setOverlayPointerInside(false);
+		this._overlayPointerListeners.add(dom.addDisposableListener(hoverWindow, 'mousemove', update, true));
+		this._overlayPointerListeners.add(dom.addDisposableListener(hoverWindow, 'pointermove', update, true));
+		this._overlayPointerListeners.add(dom.addDisposableListener(hoverWindow, 'mouseout', e => {
+			if (!(e as MouseEvent).relatedTarget) {
+				clear();
+			}
+		}, true));
+		this._overlayPointerListeners.add(dom.addDisposableListener(hoverWindow.document, 'mouseleave', clear, true));
+	}
+
+	private _detachOverlayPointerTracking(): void {
+		this._overlayPointerListeners.clear();
+		this._overlayPointerInside = false;
+	}
+
+	private _setOverlayPointerInside(inside: boolean): void {
+		if (this._overlayPointerInside === inside) {
+			return;
+		}
+		this._overlayPointerInside = inside;
+		this._overlayHoverTracker.setOverlayPointerInside(inside);
+	}
+
+	private _isPointInsideOverlayHover(clientX: number, clientY: number): boolean {
+		const rect = this._hoverContainer.getBoundingClientRect();
+		return clientX >= rect.left - Constants.OverlayPointerPadding
+			&& clientX <= rect.right + Constants.OverlayPointerPadding
+			&& clientY >= rect.top - Constants.OverlayPointerPadding
+			&& clientY <= rect.bottom + Constants.OverlayPointerPadding;
 	}
 
 	private readonly _onDispose = this._register(new Emitter<void>());
@@ -336,6 +382,10 @@ export class HoverWidget extends Widget implements IHoverWidget {
 		} else {
 			this._lockMouseTracker = mouseTracker;
 		}
+		// For hovers that stay open on hover, the main tracker owns the hover
+		// container. For hide-on-hover hovers, update the lock tracker so an
+		// Alt-locked hover can still be dismissed after moving onto it.
+		this._overlayHoverTracker = hideOnHover ? this._lockMouseTracker : mouseTracker;
 	}
 
 	private addFocusTrap() {
@@ -387,8 +437,10 @@ export class HoverWidget extends Widget implements IHoverWidget {
 		const hoverWindow = this._hoverContainer.ownerDocument.defaultView;
 		if (hoverWindow && hoverWindow !== this._targetWindow) {
 			this._hoverWindowBlurListener.value = dom.addDisposableListener(hoverWindow, 'blur', () => this._checkOverlayWindowFocus());
+			this._attachOverlayPointerTracking(hoverWindow);
 		} else {
 			this._hoverWindowBlurListener.clear();
+			this._detachOverlayPointerTracking();
 		}
 		const hoverFocused = this._hoverContainer.contains(this._hoverContainer.ownerDocument.activeElement);
 		const accessibleViewHint = hoverFocused && getHoverAccessibleViewHint(this._configurationService.getValue('accessibility.verbosity.hover') === true && this._accessibilityService.isScreenReaderOptimized(), this._keybindingService.lookupKeybinding('editor.action.accessibleView')?.getAriaLabel());
@@ -830,6 +882,18 @@ class CompositeMouseTracker extends Widget {
 	private _fireIfMouseOutside(): void {
 		if (!this._isMouseIn && !this._suppressNextMouseOut) {
 			this._onMouseOut.fire();
+		}
+	}
+
+	/**
+	 * Marks the pointer as inside or outside the tracked area when DOM mouse
+	 * events from the tracked hover element cannot be relied upon.
+	 */
+	setOverlayPointerInside(inside: boolean): void {
+		if (inside) {
+			this._onTargetMouseOver();
+		} else {
+			this._onTargetMouseLeave();
 		}
 	}
 

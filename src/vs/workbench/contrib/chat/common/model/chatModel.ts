@@ -71,6 +71,16 @@ export interface IChatPendingRequest {
 }
 
 /**
+ * Request options that belong to the next request submitted from a session's
+ * input, such as the continuation metadata of a handoff draft. They are
+ * consumed when that request is accepted.
+ */
+export interface IChatPendingRequestOptions {
+	readonly metadata?: IChatSendRequestOptions['metadata'];
+	readonly origin?: IChatRequestOrigin;
+}
+
+/**
  * Serializable version of IChatSendRequestOptions for pending requests.
  * Excludes observables and non-serializable fields.
  */
@@ -2236,6 +2246,11 @@ export interface IChatModel extends IDisposable {
 	/** Display-only requests whose host pending entry was consumed before its transcript turn arrived. */
 	readonly pendingRequestHandoffs: IObservable<readonly IChatRequestModel[]>;
 	setPendingRequestHandoffs(requests: readonly IChatRequestModel[]): void;
+
+	/** Attaches request options to the next request sent from this session's input. */
+	setPendingRequestOptions(options: IChatPendingRequestOptions | undefined): void;
+	/** Returns and clears the options attached to the next request. */
+	takePendingRequestOptions(): IChatPendingRequestOptions | undefined;
 }
 
 export interface ISerializableChatsData {
@@ -2934,9 +2949,20 @@ export class ChatModel extends Disposable implements IChatModel {
 	readonly onDidChange = this._onDidChange.event;
 
 	private readonly _pendingRequests: IChatPendingRequest[] = [];
+	private _pendingRequestOptions: IChatPendingRequestOptions | undefined;
 	private readonly _onDidChangePendingRequests = this._register(new Emitter<void>());
 	readonly onDidChangePendingRequests = this._onDidChangePendingRequests.event;
 	readonly pendingRequestHandoffs = observableValue<readonly IChatRequestModel[]>(this, []);
+
+	setPendingRequestOptions(options: IChatPendingRequestOptions | undefined): void {
+		this._pendingRequestOptions = options;
+	}
+
+	takePendingRequestOptions(): IChatPendingRequestOptions | undefined {
+		const options = this._pendingRequestOptions;
+		this._pendingRequestOptions = undefined;
+		return options;
+	}
 
 	setPendingRequestHandoffs(requests: readonly IChatRequestModel[]): void {
 		if (arraysEqual(this.pendingRequestHandoffs.get(), requests)) {

@@ -4807,13 +4807,18 @@ export class ChatWidget extends Disposable implements IChatWidget {
 			requestInputs.attachedContext.insertFirst(transcriptContext);
 			this.setTranscriptContext(undefined);
 		}
+		const pendingRequestOptions = !options.preserveInput ? model.takePendingRequestOptions() : undefined;
+		const requestMetadata = pendingRequestOptions?.metadata || draft?.requestMetadata
+			? { ...pendingRequestOptions?.metadata, ...draft?.requestMetadata }
+			: undefined;
 		let result: ChatSendResult;
 		try {
 			if (isUserQuery && !isEditing && !options.preserveInput) {
 				this.viewOptions.validateInput?.(inputValue);
 			}
 			result = await this.chatService.sendRequest(this.viewModel.sessionResource, requestInputs.input, {
-				...(draft ? { metadata: draft.requestMetadata } : {}),
+				...(requestMetadata ? { metadata: requestMetadata } : {}),
+				...(pendingRequestOptions?.origin ? { origin: pendingRequestOptions.origin } : {}),
 				onDidCreateResponse,
 				onDidExecuteSlashCommand: optimisticInput?.complete,
 				...selectedModelRequestOptions,
@@ -4835,6 +4840,9 @@ export class ChatWidget extends Disposable implements IChatWidget {
 				} : undefined,
 			});
 		} catch (error) {
+			if (pendingRequestOptions) {
+				model.setPendingRequestOptions(pendingRequestOptions);
+			}
 			if (transcriptContext) {
 				this.setTranscriptContext(transcriptContext);
 			}
@@ -4846,6 +4854,9 @@ export class ChatWidget extends Disposable implements IChatWidget {
 		}
 
 		if (ChatSendResult.isRejected(result)) {
+			if (pendingRequestOptions) {
+				model.setPendingRequestOptions(pendingRequestOptions);
+			}
 			if (transcriptContext) {
 				this.setTranscriptContext(transcriptContext);
 			}

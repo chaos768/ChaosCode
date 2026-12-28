@@ -1058,6 +1058,7 @@ export class PasteAttachmentWidget extends AbstractChatAttachmentWidget {
 		this._register(this.hoverService.setupDelayedHover(this.element, {
 			...commonHoverOptions,
 			content: hoverContent,
+			persistence: { hideOnHover: false },
 		}, commonHoverLifecycleOptions));
 
 		const copiedFromResource = attachment.copiedFrom?.uri;

@@ -1387,7 +1387,6 @@ export function registerChatActions() {
 			const chatSessionsService = accessor.get(IChatSessionsService);
 			const connectionsService = accessor.get(IAgentHostConnectionsService);
 			const provisionalService = accessor.get(IAgentHostUntitledProvisionalSessionService);
-			const logService = accessor.get(ILogService);
 
 			let sourceWidget: IChatWidget | undefined;
 			let sessionResource: URI | undefined;
@@ -1479,18 +1478,29 @@ export function registerChatActions() {
 				return;
 			}
 
-			const result = await chatService.sendRequest(newSessionResource, localize('chat.continueInNewWindow.prompt', "Continue the previous conversation from where it left off. Use the attached conversation history as context."), {
-				...(sourceWidget?.getSelectedModelRequestOptions() ?? {}),
-				agentIdSilent: sessionType,
-				...(transcriptAttachment ? { attachedContext: [transcriptAttachment] } : {}),
+			const newModel = newWidget.viewModel?.model ?? chatService.getSession(newSessionResource);
+			if (!newModel) {
+				return;
+			}
+			const sourceInputState = sourceWidget?.getInputState();
+			const currentInputState = newWidget.getInputState() ?? newModel.inputModel.state.get();
+			newModel.inputModel.setState({
+				...currentInputState,
+				attachments: [
+					...(transcriptAttachment ? [transcriptAttachment] : []),
+					...(currentInputState?.attachments ?? []),
+				],
+				...(sourceInputState?.selectedModel ? {
+					selectedModel: sourceInputState.selectedModel,
+					modelConfiguration: sourceInputState.modelConfiguration,
+					modelConfigurationIsTransient: sourceInputState.modelConfigurationIsTransient,
+				} : {}),
+			});
+			// Wait for the user's first prompt, then send the continuation context with it.
+			newModel.setPendingRequestOptions({
 				...(metadata ? { metadata } : {}),
 				origin,
-				isSystemInitiated: true,
-				systemInitiatedLabel: '',
 			});
-			if (result.kind === 'rejected') {
-				logService.warn(`[ContinueInNewWindow] Failed to send continuation request: ${result.reason}`);
-			}
 		}
 	});
 
