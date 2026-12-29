@@ -12,6 +12,7 @@ import { ColorScheme } from '../../../../platform/theme/common/theme.js';
 import { BackgroundImageBlendMode, BackgroundImageSize, resolveBackgroundImageBlendMode, resolveBackgroundImageLayout } from './backgroundImage.js';
 
 export const WORKBENCH_BACKGROUND_IMAGE_LAYER_CLASS = 'workbench-background-image-layer';
+export const WORKBENCH_BACKGROUND_IMAGE_ACTIVE_CLASS = 'workbench-background-image-active';
 
 export interface IWorkbenchBackgroundImageRenderState {
 	readonly image: URI;
@@ -30,7 +31,7 @@ export class WorkbenchBackgroundImageRenderer extends Disposable {
 
 	private readonly layer: HTMLElement;
 
-	constructor(container: HTMLElement) {
+	constructor(private readonly container: HTMLElement) {
 		super();
 
 		this.layer = $('.' + WORKBENCH_BACKGROUND_IMAGE_LAYER_CLASS);
@@ -42,13 +43,17 @@ export class WorkbenchBackgroundImageRenderer extends Disposable {
 		this.layer.style.pointerEvents = 'none';
 		this.layer.style.display = 'none';
 		container.appendChild(this.layer);
-		this._register(toDisposable(() => this.layer.remove()));
+		this._register(toDisposable(() => {
+			this.layer.remove();
+			this.container.classList.remove(WORKBENCH_BACKGROUND_IMAGE_ACTIVE_CLASS);
+		}));
 	}
 
 	setBackground(state: IWorkbenchBackgroundImageRenderState | undefined): void {
 		if (!state) {
 			this.layer.style.display = 'none';
 			this.layer.style.backgroundImage = '';
+			this.container.classList.remove(WORKBENCH_BACKGROUND_IMAGE_ACTIVE_CLASS);
 			return;
 		}
 
@@ -61,5 +66,6 @@ export class WorkbenchBackgroundImageRenderer extends Disposable {
 		this.layer.style.opacity = `${state.opacity}`;
 		this.layer.style.filter = state.blur > 0 ? `blur(${state.blur}px)` : '';
 		this.layer.style.mixBlendMode = resolveBackgroundImageBlendMode(state.blendMode, state.colorScheme);
+		this.container.classList.add(WORKBENCH_BACKGROUND_IMAGE_ACTIVE_CLASS);
 	}
 }

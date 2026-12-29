@@ -605,6 +605,7 @@ export class ChatMarkdownContentPart extends Disposable implements IChatContentP
 
 			store.add(wrapTablesWithScrollable(this.domNode, layoutParticipants));
 			this.domNode.classList.toggle('chat-markdown-has-code-block', this.allRefs.some(ref => ref.object instanceof CodeBlockPart));
+			this.domNode.classList.toggle('chat-markdown-has-extensions-content', !!this.domNode.querySelector('.chat-extensions-content-part'));
 			dispose(reusableOutputCodeBlockRefs.values());
 			dispose(reusableHtmlPreviewRefs.values());
 			dispose(reusableNativeComponentsRefs.values());

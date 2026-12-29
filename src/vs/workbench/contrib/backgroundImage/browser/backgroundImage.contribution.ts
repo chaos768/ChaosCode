@@ -13,6 +13,7 @@ import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 
 import { BACKGROUND_IMAGE_SETTING_PREFIX, isSupportedBackgroundImageUri, parseBackgroundImageUri, pickBackgroundImageFromFolder, readBackgroundImageSettings } from './backgroundImage.js';
 import { registerBackgroundImageActions } from './backgroundImageActions.js';
 import { registerBackgroundImageConfiguration } from './backgroundImageConfiguration.js';
+import { WorkbenchBackgroundImageLayeringTracker } from './backgroundImageLayering.js';
 import { WorkbenchBackgroundImageRenderer } from './backgroundImageRenderer.js';
 
 export class WorkbenchBackgroundImageContribution extends Disposable implements IWorkbenchContribution {
@@ -33,6 +34,7 @@ export class WorkbenchBackgroundImageContribution extends Disposable implements 
 		super();
 
 		this.renderer = this._register(new WorkbenchBackgroundImageRenderer(document.body));
+		this._register(new WorkbenchBackgroundImageLayeringTracker(document.body));
 		this._register(this.configurationService.onDidChangeConfiguration(event => {
 			if (event.affectsConfiguration(BACKGROUND_IMAGE_SETTING_PREFIX)) {
 				void this.update();

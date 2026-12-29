@@ -16,36 +16,38 @@
  * 背景图叠加层位于工作台之上时，编辑器 Webview 也会被背景图混合（视频画面会透出背景图）。
  * 仅当打开播放器等编辑器 Webview（排除侧边栏 webviewView）时，将工作台移出层叠上下文，
  * 并把编辑器 Webview 覆盖层抬到背景图之上，同时保持侧边栏页原有的层叠关系不变。
+ * 这些状态类由 backgroundImageRenderer.ts 与 backgroundImageLayering.ts 维护，
+ * 避免使用 :has() 导致拖拽聊天面板等 DOM 变动时触发全树样式重算。
  */
-body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench {
+body.workbench-background-image-active.workbench-background-image-editor-webview-active .monaco-workbench {
 	z-index: auto;
 }
 
-body:has(> .workbench-background-image-layer[style*="background-image"]) .monaco-workbench > div:has(> .webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) {
+body.workbench-background-image-active .monaco-workbench > .workbench-background-image-editor-overlay {
 	z-index: 4;
 }
 
 /* 播放页打开时工作台不再形成层叠上下文，保持侧边栏 Webview 仍在背景图之下，避免侧边栏底色变化 */
-body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench .webview-overlay-content:has(> iframe.webview[src*="purpose=webviewView"]) {
+body.workbench-background-image-active.workbench-background-image-editor-webview-active .monaco-workbench > .workbench-background-image-webview-view-overlay > .webview-overlay-content {
 	z-index: 1 !important;
 }
 
 /* 工作台主体重新形成层叠上下文，避免侧边栏粘性标题等高层叠元素盖住背景图而出现黑底 */
-body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench > .monaco-grid-view {
+body.workbench-background-image-active.workbench-background-image-editor-webview-active .monaco-workbench > .monaco-grid-view {
 	z-index: 1;
 }
 
 /* 侧边栏 Webview 覆盖层父容器需高于工作台主体，但仍位于背景图之下，避免播放页打开时侧边栏内容被遮挡 */
-body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) .monaco-workbench > div:has(> .webview-overlay-content > iframe.webview[src*="purpose=webviewView"]) {
+body.workbench-background-image-active.workbench-background-image-editor-webview-active .monaco-workbench > .workbench-background-image-webview-view-overlay {
 	z-index: 1;
 }
 
 /* 播放器打开时设置页仍需透出背景图：模态编辑器打开期间临时降低模态层与编辑器 Webview 的层级，
  * 让背景图叠加层继续覆盖在设置页与编辑器 Webview 之上；关闭设置页后播放器恢复位于背景图之上。 */
-body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])):has(.monaco-modal-editor-block) .monaco-workbench > .monaco-modal-editor-block {
+body.workbench-background-image-active.workbench-background-image-editor-webview-active.workbench-background-image-modal-editor-active .monaco-workbench > .monaco-modal-editor-block {
 	z-index: 1;
 }
 
-body:has(> .workbench-background-image-layer[style*="background-image"]):has(.webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])):has(.monaco-modal-editor-block) .monaco-workbench > div:has(> .webview-overlay-content > iframe.webview:not([src*="purpose=webviewView"])) {
+body.workbench-background-image-active.workbench-background-image-editor-webview-active.workbench-background-image-modal-editor-active .monaco-workbench > .workbench-background-image-editor-overlay {
 	z-index: 1;
 }
